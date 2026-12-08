@@ -5,7 +5,7 @@ owner: dell26/agent-2
 deps: [tbb-scaffold]
 touches: [api/src,api/migrations,api/test]
 prio: 1
-lease_until: 2026-12-08T08:20:20Z
+lease_until: 2026-12-08T08:25:24Z
 ---
 ## Goal
 
