@@ -13,9 +13,10 @@ Faults can be switched on per environment, so later TFP phases (watch periods, r
 have something to find.
 
 ## Acceptance criteria
-- [ ] `FAULT_ERROR_RATE`, `FAULT_LATENCY_MS`, `FAULT_LATENCY_JITTER_MS`, `FAULT_SLOW_QUERY_MS`,
+- [x] `FAULT_ERROR_RATE`, `FAULT_LATENCY_MS`, `FAULT_LATENCY_JITTER_MS`, `FAULT_SLOW_QUERY_MS`,
       `FAULT_ROUTES` with exactly the effects of `docs/testbed-spec.md` section 5; invalid values
       stop startup with exit code 1.
+  - verified (2026-12-08 10:10+0100 by dell26/agent-2): cd api && npx vitest run test/faults.test.ts test/faults-edge.test.ts test/config.test.ts test/cli.test.ts -> 93 passed: each FAULT_* effect per spec 5 (500 injected_fault before DB work, latency+jitter, pg_sleep in resolve statement, FAULT_ROUTES); CLI serve with invalid value of each of the 5 settings -> exit 1 + JSON ConfigError line naming it
 - [ ] `shortlinks_faults_active`, `shortlinks_faults_injected_total`, the span attribute
       `testbed.fault` and the log field `fault` as specified.
 - [ ] Tests per switch (section 7): error rate 1 -> 500 + counter; latency; slow query visible in
