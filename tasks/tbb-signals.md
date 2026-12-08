@@ -13,9 +13,10 @@ The API emits exactly the signals of `docs/testbed-spec.md` section 6, so one da
 both test bed projects.
 
 ## Acceptance criteria
-- [ ] OTel traces over OTLP/HTTP with the resource attributes, span names and attributes of
+- [x] OTel traces over OTLP/HTTP with the resource attributes, span names and attributes of
       section 6; no export when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset. A test with an in-memory
       exporter checks a resolve request produces the server span, `link.resolve` and db spans.
+  - verified (2026-12-08 09:57+0100 by dell26/agent-2): npx vitest run --root api test/signals.test.ts test/signals-edge.test.ts (disposable Postgres 17) -> pass: InMemorySpanExporter shows server span 'GET /r/{slug}' + link.resolve (child) + BEGIN/UPDATE/INSERT/COMMIT client spans with db.system.name=postgresql, resource attrs of section 6, traceparent continued, 5xx status error; OTLP/HTTP export test POSTs to a local receiver at <endpoint>/v1/traces; otlpExporter() undefined when OTEL_EXPORTER_OTLP_ENDPOINT unset/empty. Real collector not available here
 - [ ] `GET /metrics` with every metric of section 6 (names, types, labels, buckets, route
       templates, excluded paths); a test checks it.
 - [ ] JSON logs (pino) on stdout with exactly the field names of section 6 (`ts`, `level` as a
