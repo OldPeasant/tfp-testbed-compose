@@ -22,9 +22,16 @@ export function faultsApply(faults: FaultConfig, route: string): boolean {
   return faults.routes === "all" && API_ROUTES.has(route);
 }
 
-/** This request's injected latency in ms (0 = none): the fixed part plus a uniform 0..jitter. */
+/** The longest delay setTimeout honours; Node replaces anything above it with 1 ms. */
+export const MAX_LATENCY_MS = 2_147_483_647;
+
+/**
+ * This request's injected latency in ms (0 = none): the fixed part plus a uniform 0..jitter,
+ * capped at MAX_LATENCY_MS so a valid latency + jitter combination never collapses to 1 ms.
+ */
 export function latencyFor(faults: FaultConfig, random: () => number = Math.random): number {
-  return faults.latencyMs + (faults.latencyJitterMs > 0 ? random() * faults.latencyJitterMs : 0);
+  const delay = faults.latencyMs + (faults.latencyJitterMs > 0 ? random() * faults.latencyJitterMs : 0);
+  return Math.min(delay, MAX_LATENCY_MS);
 }
 
 /** Whether this request gets the injected error. */

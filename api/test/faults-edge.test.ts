@@ -49,6 +49,12 @@ describe("FAULT_* parsing edges", () => {
     expect(latencyFor(faults, () => 0.9999999)).toBeGreaterThan(49.99);
   });
 
+  it("latencyFor caps latency + jitter at the setTimeout maximum", () => {
+    const faults = { errorRate: 0, latencyMs: MAX_MS, latencyJitterMs: 1000, slowQueryMs: 0, routes: "all" as const };
+    expect(latencyFor(faults, () => 0.5)).toBe(MAX_MS);
+    expect(latencyFor({ ...faults, latencyMs: MAX_MS - 100 }, () => 0.05)).toBe(MAX_MS - 50);
+  });
+
   // Assumption (tasks/tbb-faults.md): an invalid FAULT_* also fails migrate and seed, like LOG_LEVEL.
   it.each([
     [["migrate"], "FAULT_ERROR_RATE", "2"],
