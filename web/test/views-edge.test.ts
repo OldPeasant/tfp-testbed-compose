@@ -100,6 +100,16 @@ describe("list view edge cases", () => {
     expect(view.el.querySelector(".loading")).toBeNull();
     expect(view.el.querySelector('[role="alert"]')).not.toBeNull();
   });
+
+  it("resolves (no unhandled rejection) and shows the generic message for an answer of the wrong shape", async () => {
+    const { api } = fakeApi(() => json(200, { total: 5 }));
+    const view = listView(api, 1);
+    await expect(view.ready).resolves.toBeUndefined();
+    expect(text(view.el.querySelector("h1"))).toBe("Links");
+    expect(text(view.el.querySelector('[role="alert"]'))).toBe(
+      "Something went wrong while showing this page. Reload to try again.",
+    );
+  });
 });
 
 describe("create view edge cases", () => {
@@ -231,6 +241,18 @@ describe("stats view edge cases", () => {
     await view.ready.catch(() => undefined);
     expect(view.el.querySelector(".loading")).toBeNull();
     expect(view.el.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("resolves and shows the generic message and a way back for a stats answer of the wrong shape", async () => {
+    const { api } = fakeApi((url) => (url.pathname.endsWith("/stats") ? json(200, { slug: "seed-001" }) : json(200, link(1))));
+    const view = statsView(api, "seed-001");
+    await expect(view.ready).resolves.toBeUndefined();
+    expect(view.el.querySelector(".bars")).toBeNull();
+    expect(text(view.el.querySelector("h1"))).toBe("seed-001");
+    expect(text(view.el.querySelector('[role="alert"]'))).toBe(
+      "Something went wrong while showing this page. Reload to try again.",
+    );
+    expect(view.el.querySelector('a[href="#/"]')).not.toBeNull();
   });
 });
 

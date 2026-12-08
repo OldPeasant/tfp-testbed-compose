@@ -4,50 +4,56 @@ Date: 2026-12-08
 
 Task: tbb-web - Static frontend (list, create, stats)
 
-Scope: base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6` .. task commit `5b4e22063920d1edb83992e5986ed9886fab9661` (= HEAD at measurement, branch `main`), diff limited to `web/`, `docs/`, `eslint.config.js` as given by the parent worker. Task ownership: the parent named commit 5b4e220 as the only task commit; `git diff --stat ed98c13 5b4e220` confirms it only changes `web/`, `docs/ARCHITECTURE.md`, `eslint.config.js`, `package-lock.json` and `tasks/`. Uncommitted inputs at measurement: only the test files listed below (plus an untracked `.apiwt/` directory that is not part of this task and was not touched).
+Scope: base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6` .. final code revision `1846d6c` as given by the parent worker (re-run after the TW-1 fix and the `style.css` bar row height change). HEAD moved several times during this pass (the agent runner rewrites the `tasks/` commits: seen `1846d6c`, `5e60d7796e776641dc911e4bc88881be2ffa76de`, `ded41a0083d7decbe84f5c0d704a6fabecb9c573`). The measured code is the same for all of them: `git rev-parse <rev>:web` = `ab0ec647b91fc12c70d867eb7a2a43c22ac5d554` for 1846d6c, 5e60d77 and ded41a0. Task-owned code commits (hashes as at 5e60d77): `d36aa79` (views, API client, /config.js, tests), `0f5052d` (more tests, bar chart row height), `c9d8766` (TW-1 fix in `list.ts`/`stats.ts`), `5e60d77` (browser check evidence under `reviews/`). Diff limited to `web/`, `docs/ARCHITECTURE.md`, `eslint.config.js`, `package-lock.json`. Uncommitted inputs at measurement: only `web/test/views-edge.test.ts` (2 tests added in this pass); the untracked `.apiwt/` worktree is not part of this task and was not touched.
 
 Requirements:
 - `tasks/tbb-web.md` acceptance criteria
 - `docs/testbed-spec.md` section 2 (API shapes, error body, paging, stats shape, "Frontend (b only)")
 - `AGENTS.md`, `docs/ARCHITECTURE.md` conventions (Vitest, happy-dom, `.taskcheck`)
-- Parent instructions: review/improve tests for the API client and view logic (paging, error display)
+- Parent instructions: confirm the web suite passes after the TW-1 fix, add tests only if warranted, re-measure coverage with `npm run coverage -w web`
+- `reviews/tbb-web/fixes.md` (TW-1 fix description)
 
 ## Test files changed
 
-- `web/test/api.test.ts` (5 tests added)
-- `web/test/logic.test.ts` (6 tests added, `h` and more `format` imports)
-- `web/test/views-edge.test.ts` (new, 21 tests)
+- `web/test/views-edge.test.ts` (this pass: 2 tests added; earlier pass: new file)
+- Earlier pass, unchanged now: `web/test/api.test.ts`, `web/test/logic.test.ts`
 
 No existing test was changed, weakened, skipped or removed.
 
 ## Tests added or updated
 
-Count: 32 (43 tests before, 75 after)
+Count: 2 in this pass (75 tests before, 77 after); 34 in total by this helper across both passes (43 -> 77).
+
+This pass: the TW-1 fix changes the contract of the views (a render failure now ends in the error box and `ready` resolves instead of rejecting). The original TW-1 tests only tolerate a rejection (`ready.catch(...)`) and check that some alert exists, so two stricter tests pin the fixed behavior:
+- `list view edge cases > resolves (no unhandled rejection) and shows the generic message for an answer of the wrong shape`
+- `stats view edge cases > resolves and shows the generic message and a way back for a stats answer of the wrong shape`
+
+The `style.css` change (bar row height) is visual only and not unit-testable; it is covered by the browser check (AC4).
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1 list view, paged 20 per page (offset, pager, 1/20/21/50 boundaries, out-of-range page, empty list, singular count) | `views.test.ts` list view (existing); `views-edge.test.ts` "says 1 link in the singular", "shows exactly 20 rows and no next page at the 20-link boundary", "offers the last page when an in-range page comes back empty", "shows the loading state until the answer arrives"; `logic.test.ts` paging | `npx vitest run` in `web/` | Pass |
-| AC1 create view shows the new short link or the API's error message (field errors for `invalid_url` / `invalid_slug` / `slug_taken`, form error otherwise, network error, double submit, clearing old result/errors, text-only rendering) | `views.test.ts` create view (existing); `views-edge.test.ts` "shows an invalid slug at the slug field and focuses it", "shows an unreachable API above the button and keeps the input", "sends one request when the form is submitted twice while pending", "clears the previous result and form error when submitting again", "shows the created link's data as text, not markup", "maps API error codes to the form fields" | `npx vitest run` in `web/` | Pass |
-| AC1 stats view: total, last hit, 7-day bars; errors shown | `views.test.ts` stats view (existing); `views-edge.test.ts` "says 1 hit in the singular", "shows the error when the link lookup fails even though the stats answered", "shows the slug as text in the title while loading and on error" | `npx vitest run` in `web/` | Pass |
-| Loading state ends after a failure (malformed 200 answer) | `views-edge.test.ts` "ends the loading state with an error when the answer has the wrong shape", "ends the loading state with an error when the stats answer has the wrong shape" | `npx vitest run` in `web/` | Fail (TW-1) |
-| App shell: routing on hash change, unmount, out-of-order answers (older success / older failure arriving last), invalid config | `views-edge.test.ts` "follows hash changes and stops after unmount", "keeps the newest page when an older answer arrives last", "keeps the newest page when an older request fails last", "explains an invalid configuration without calling the API"; `views.test.ts` app shell (existing) | `npx vitest run` in `web/` | Pass |
-| AC2 `API_BASE_URL` read at runtime from `/config.js` written at container start | `config-js.test.ts` (existing: writes, escapes, empty, newline); `logic.test.ts` readConfig incl. new "refuses whitespace, a non-string value and a non-object config" | `npx vitest run` in `web/` | Pass (script tested via `sh` directly; the actual container start was not run here) |
-| AC3 unit tests for the API client and view logic, in `.taskcheck` | `api.test.ts` incl. new "reports a JSON error body without an error code by its status", "falls back to the code when the error message is empty", "escapes characters a slug must not use to leave its path segment", "keeps a path in the base URL", "uses the global fetch when none is given" | `npx vitest run` in `web/`; `sh .taskcheck` | Unit tests Pass; `.taskcheck` Fail (lint error in untracked `.apiwt/`, see below) |
-| AC4 checked in a browser against a running API | none | not run | Not run: browser check is the parent worker's manual verification; out of this helper's scope |
+| AC1 list view, paged 20 per page (offset, pager, 1/20/21/50 boundaries, out-of-range page, empty list, singular count) | `views.test.ts` list view; `views-edge.test.ts` "says 1 link in the singular", "shows exactly 20 rows and no next page at the 20-link boundary", "offers the last page when an in-range page comes back empty", "shows the loading state until the answer arrives"; `logic.test.ts` paging | `npm --prefix web test` | Pass |
+| AC1 create view shows the new short link or the API's error message (field errors, form error, network error, double submit, clearing old result/errors, text-only rendering) | `views.test.ts` create view; `views-edge.test.ts` create view edge cases, "maps API error codes to the form fields" | `npm --prefix web test` | Pass |
+| AC1 stats view: total, last hit, 7-day bars; errors shown | `views.test.ts` stats view; `views-edge.test.ts` "says 1 hit in the singular", "shows the error when the link lookup fails even though the stats answered", "shows the slug as text in the title while loading and on error" | `npm --prefix web test` | Pass |
+| Loading state ends after a failure, incl. a malformed 200 answer (TW-1) | `views-edge.test.ts` "ends the loading state with an error when the answer has the wrong shape", "ends the loading state with an error when the stats answer has the wrong shape", and the 2 new "resolves ... generic message" tests | `npm --prefix web test` | Pass (TW-1 fixed) |
+| App shell: routing on hash change, unmount, out-of-order answers (older success / older failure arriving last), invalid config | `views-edge.test.ts` app shell routing; `views.test.ts` app shell | `npm --prefix web test` | Pass |
+| AC2 `API_BASE_URL` read at runtime from `/config.js` written at container start | `config-js.test.ts` (writes, escapes, empty, newline); `logic.test.ts` readConfig | `npm --prefix web test` | Pass (script run with `sh` directly; the container start itself was not run by this helper) |
+| AC3 unit tests for the API client and view logic, in `.taskcheck` | `api.test.ts`, `logic.test.ts`, `views*.test.ts` | `npm --prefix web test`; `sh .taskcheck` | Unit tests Pass; `.taskcheck` Fail (lint error in untracked `.apiwt/`, not task code, see below) |
+| AC4 checked in a browser against a running API | none by this helper (parent's `reviews/tbb-web/browser/check.mjs` + screenshots) | not run | Not run: browser check is the parent worker's verification |
 
 ## Focused test execution
 
 Command:
 
-`cd web && npx vitest run` (also `npm test -w web`), repeated 3 times for stability
+`npm --prefix /home/eric/work/tfp-testbed-compose-agents/agent-1/web test` (vitest run)
 
 Result:
 
-Fail: 73 passed, 2 failed (both TW-1). Results identical on every run.
+Pass: 5 files, 77 passed, 0 failed.
 
-`npx eslint web` -> Pass (no output). `npm run -w web typecheck` -> Pass (tsconfig includes `test/`).
+`npx eslint web` (repo root) -> Pass (no output). `npm --prefix web run typecheck` (`tsc --noEmit`, includes `test/`) -> Pass.
 
 ## Full test execution
 
@@ -57,69 +63,36 @@ Command:
 
 Result:
 
-Fail: api workspace 33/33 passed; web workspace 73 passed, 2 failed (TW-1).
+Pass: api workspace 33/33 passed; web workspace 77/77 passed.
 
 ## .taskcheck
 
 Result:
 
-Fail. `sh .taskcheck` (`scripts/check.sh`) stopped at `npx eslint .` with 2 `no-undef` errors in `/home/eric/work/tfp-testbed-compose-agents/agent-1/.apiwt/browsercheck/check.mjs` (lines 20, 23). That directory is untracked, not part of this task's commits and not written by this helper; the parent should delete it or move it out of the repo before running `.taskcheck`. Once past lint, the web tests would fail on TW-1. The check also ran `npm ci` because the lockfile was newer than `node_modules/.package-lock.json`.
+Fail, for a reason outside this task. `sh .taskcheck` ran `npm ci`, then stopped at repo-wide lint with 2 `no-undef` errors in `/home/eric/work/tfp-testbed-compose-agents/agent-1/.apiwt/browsercheck/check.mjs` (lines 21, 24). `.apiwt/` is an untracked temporary worktree, not part of the task commits; the parent must remove it (or move it out of the repo) before running `.taskcheck` for `done`. Lint of the task code (`npx eslint web`), typecheck and all tests pass.
 
 ## Bugs found
 
-### A 200 answer of the wrong shape leaves the list/stats view loading forever
+None open.
 
-Finding ID:
-
-`TW-1`
-
-Test:
-
-`views-edge.test.ts > list view edge cases > ends the loading state with an error when the answer has the wrong shape`;
-`views-edge.test.ts > stats view edge cases > ends the loading state with an error when the stats answer has the wrong shape`
-
-Production source:
-
-`web/src/views/list.ts:13` and `web/src/views/stats.ts:12` (also `web/src/app.ts:92,95`, `void render()`)
-
-Requirement:
-
-Views show the API error instead of their content (testbed-spec section 2 "Frontend"); a loading state must end after a failure. `web/src/views/common.ts` `errorText` already defines a generic message ("Something went wrong while showing this page. Reload to try again.") for non-API failures, but no code path reaches it from a view.
-
-Expected behavior:
-
-When the API (or anything at `API_BASE_URL`, e.g. a misconfigured proxy) answers 200 with JSON that is not a link page / stats object (e.g. `{"total": 5}` or `{"slug": "seed-001"}`), the loading text is replaced by an error box (`role="alert"`), as for any other failure.
-
-Actual behavior:
-
-Both views use `promise.then(onSuccess, onError)`. An exception thrown inside `onSuccess` (`renderList` reading `result.items.length`, `renderStats` reading `stats.hits_by_day`) is not passed to `onError`; `ready` rejects with a `TypeError`, the view keeps showing "Loading links…" / "Loading hits…" forever, and in the app the rejection is unhandled (`void render()`). A fix such as `.then(onSuccess).catch(onError)` (or a try/catch inside the success handler) would show the generic `errorText` message.
-
-Severity:
-
-Low (needs an off-contract answer; the real API follows the contract, but the spinner never ends and the error is silent)
-
-Fix required:
-
-`Yes — production code must be fixed by the parent worker / fixer.`
+TW-1 (a 200 answer of the wrong shape left the list/stats view loading forever) from the previous pass is fixed by commit `c9d8766` (`list.ts`/`stats.ts` now use `.then(onSuccess).catch(onError)`). The two original TW-1 tests pass, and the two new tests confirm that `ready` resolves (no unhandled rejection in `app.ts` `void render()`) and that the generic `errorText` message is shown (with the "Back to all links" link on the stats view).
 
 ## Coverage
 
-Status: partial-failed for the official command; verified for a run with the 2 TW-1 tests filtered out.
-
-The official `npm run coverage -w web` exited 1 (TW-1 tests fail) and wrote no report (Vitest cleaned `web/coverage/` and does not report on failure). The numbers below come from the same provider and config with only the two failing TW-1 tests deselected by name; they are therefore coverage of the 73 passing tests.
+Status: verified (official command, exit 0, fresh report).
 
 Metric: whole-file coverage of task-changed production files.
-Changed-line coverage: not measured (the files are all new in this task except `web/src/main.ts`, so whole-file coverage is close to changed-line coverage for them; no separate intersection was computed).
+Changed-line coverage: not measured (every file in scope is new in this task except `web/src/main.ts`, which the existing config excludes, so whole-file coverage is close to changed-line coverage; no separate intersection was computed).
 
 Evidence:
-- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: `tbb-web`; base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6`; HEAD `5b4e22063920d1edb83992e5986ed9886fab9661`; task commit 5b4e220 as given by the parent, confirmed with `git diff --stat ed98c13 5b4e220`.
-- Source/test snapshot identifier (including uncommitted inputs): sha256 over `sha256sum web/src/*.ts web/src/views/*.ts web/docker/40-config-js.sh web/test/*.ts` = `2200b0f45f344415153cb1df3cb67db9f27724a4ee5a78542be4d874b1461df1`, identical before and after the coverage run (production files unchanged vs HEAD; test files as listed above).
-- Exact included files: `web/src/{api,app,config,dom,format,paging,router}.ts`, `web/src/views/{common,create,list,stats}.ts`. Excluded: `web/src/main.ts` (excluded by the existing `vite.config.ts` coverage config; 3-line entry point, exercised only in a browser), `web/src/style.css` (not executable), `web/docker/40-config-js.sh` (shell script, not instrumentable by v8; covered behaviourally by `config-js.test.ts`, 5 tests), `web/docker/default.conf`, `web/Dockerfile`, `web/index.html`, `web/public/config.js`, `web/vite.config.ts` (configuration). No scoped file is missing from the report.
-- Provider/version, command, working directory, and test selection: `@vitest/coverage-v8` via vitest 5.1.2, node v24.21.0; `npx vitest run --coverage -t "^(?!.*wrong shape).*$"` in `web/`; 73 passed, 2 skipped (the TW-1 tests).
-- Run start/completion time and exit status: started 09:08:04 local, duration 347 ms, exit 0. (Official `npm run coverage -w web` at 09:07:59: exit 1, no report.)
-- Generated report paths and report hashes/run identifier: `web/coverage/coverage-summary.json` sha256 `151578b28fb520f6b358a553596a59b9f1011533a99f2e29bcdf945961f9e396` (Git-ignored), plus `web/coverage/index.html`.
-- Evidence outputs are fresh and inputs stayed unchanged: yes; the failed official run deleted `web/coverage/`, so the summary read was produced by the filtered run; snapshot hash unchanged across the run.
-- Final run after latest test additions and production fixes: yes for the test additions; no production fixes have been made yet (TW-1 open), so coverage must be re-measured after the fix.
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: `tbb-web`; base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6`; final code revision `1846d6c` given by the parent; HEAD at measurement `5e60d7796e776641dc911e4bc88881be2ffa76de`, later `ded41a0083d7decbe84f5c0d704a6fabecb9c573`; all three have `web/` tree `ab0ec647b91fc12c70d867eb7a2a43c22ac5d554`. Task commits listed under Scope, from `git log ed98c13..HEAD` and `git diff --stat ed98c13..HEAD`.
+- Source/test snapshot identifier (including uncommitted inputs): sha256 over `sha256sum web/src/*.ts web/src/views/*.ts web/src/style.css web/docker/40-config-js.sh web/test/*.ts` = `71454d1dc1c5db65726de2e9323dcf169db706604df805fcce06f0b15819e468`, identical before and after the coverage run. Only uncommitted input: `web/test/views-edge.test.ts` sha256 `5a71d03835a7ab1d1ac270156d6aa1870d738d0dbb9892a98f5c78392109e539`; production files equal HEAD.
+- Exact included files: `web/src/{api,app,config,dom,format,paging,router}.ts`, `web/src/views/{common,create,list,stats}.ts`. Excluded: `web/src/main.ts` (excluded by the existing `vite.config.ts` coverage config; entry point exercised only in a browser), `web/src/style.css` (not executable), `web/docker/40-config-js.sh` (shell, not instrumentable by v8; covered behaviorally by `config-js.test.ts`), `web/docker/default.conf`, `web/Dockerfile`, `web/index.html`, `web/public/config.js`, `web/vite.config.ts` (configuration). No scoped file is missing from the report.
+- Provider/version, command, working directory, and test selection: `@vitest/coverage-v8` via vitest 5.1.2; `npm run coverage` in `web/` (`vitest run --coverage`, same as `npm run coverage -w web`); all tests, 77 passed, none skipped or filtered.
+- Run start/completion time and exit status: started 09:12:09 (+0100), duration 448 ms, exit 0.
+- Generated report paths and report hashes/run identifier: `web/coverage/coverage-summary.json` (mtime 2026-12-08 09:12:09.686), sha256 `151578b28fb520f6b358a553596a59b9f1011533a99f2e29bcdf945961f9e396`, plus `web/coverage/index.html` (Git-ignored). The hash equals the previous pass's filtered run because the counters are identical; the file was regenerated by this run (mtime).
+- Evidence outputs are fresh and inputs stayed unchanged: yes (report mtime from this run; snapshot hash unchanged across the run).
+- Final run after latest test additions and production fixes: yes (after the TW-1 fix `c9d8766`, the `style.css` change and the 2 tests added in this pass).
 
 Values below use covered/total (percentage); zero-denominator or unsupported metrics are N/A.
 
@@ -140,20 +113,19 @@ Values below use covered/total (percentage); zero-denominator or unsupported met
 
 The total covers the 11 files above; `web/src/main.ts` and the non-TS files listed under "Excluded" are not in it.
 
-Before this helper's tests (same config, original 43 tests): statements 211/224 (94.19%), branches 110/125 (88%), functions 55/59 (93.22%), lines 198/202 (98.01%).
+Before this helper's first pass (same config, original 43 tests): statements 211/224 (94.19%), branches 110/125 (88%), functions 55/59 (93.22%), lines 198/202 (98.01%).
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `web/src/app.ts:73` (`render`/`unmount` no-op stubs returned when not configured, and the `String(err)` branch for a non-Error throw) | none: `readConfig` only throws `ConfigError`; the no-op stubs have no behaviour | Justified gap; "not configured" is tested by `views.test.ts` "explains a missing configuration" and `views-edge.test.ts` "explains an invalid configuration" |
+| `web/src/app.ts:73,76` (`String(err)` branch for a non-Error throw; the no-op `unmount` stub returned when not configured) | none: `readConfig` only throws `ConfigError`; the stub has no behavior | Justified gap; "not configured" is tested by `views.test.ts` "explains a missing configuration" and `views-edge.test.ts` "explains an invalid configuration" |
 | `web/src/views/stats.ts:41` (`heights[i] ?? 0`) | defensive: `barHeights` returns one height per day, so the fallback cannot happen | Justified gap |
-| `web/src/views/list.ts:13`, `web/src/views/stats.ts:12` (exception in the success handler) | loading state must end after a failure | TW-1 tests added (currently failing) |
 
 ## Unable to test
 
-- AC4 (browser check against `shortlinks serve` + Postgres with the baseline): not run by this helper; it is the parent worker's manual verification with a real browser.
-- AC2 end-to-end (the nginx image running `40-config-js.sh` from `/docker-entrypoint.d/` and serving `/config.js` before `main.ts`): the script is tested directly with `sh`, but no container was built or started here. Needs the parent's docker / browser check.
-- Visual design (frontend-design skill output, CSS): not unit-testable; covered only by the browser check.
+- AC4 (browser check against a running API with the baseline): not run by this helper; the parent's browser check (`reviews/tbb-web/browser/`) is the evidence. This includes the `style.css` bar row height change, which is visual only.
+- AC2 end-to-end (nginx image running `40-config-js.sh` from `/docker-entrypoint.d/` and serving `/config.js`): the script is tested directly with `sh`; no container was built or started here.
+- `.taskcheck` cannot pass in this checkout until the untracked `.apiwt/` directory is removed (parent action, not a code defect).
 
 ## Summary
 
-Tests added; production defects were discovered and must be passed to the `fixer` before task completion.
+Tests and task-scoped coverage are sufficient; no production defects found. TW-1 is fixed and pinned by 2 additional tests; the web suite (77/77) and the full workspace suite pass. `.taskcheck` fails only on lint of the untracked `.apiwt/` directory, which the parent must remove before `done`.
