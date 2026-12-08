@@ -1,0 +1,449 @@
+// HTTP API of testbed-spec section 2 against a real (disposable) Postgres.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
+import { createPool } from "../src/db.js";
+import { BASE_URL, createTestApp, type TestApp } from "./helpers.js";
+import { createTestDatabase } from "./db.js";
+
+const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+let t: TestApp;
+beforeAll(async () => {
+  t = await createTestApp({ CORS_ORIGINS: "http://web.test, http://other.test", APP_ENV: "dev" });
+});
+afterAll(async () => {
+  await t.close();
+});
+beforeEach(async () => {
+  await t.pool.query("TRUNCATE hits, links RESTART IDENTITY");
+});
+
+async function create(body: unknown) {
+  return t.app.inject({ method: "POST", url: "/api/links", payload: body as object });
+}
+
+async function insertAt(slug: string, createdAt: string, hits = 0): Promise<void> {
+  await t.pool.query("INSERT INTO links (slug, url, created_at, hits) VALUES ($1, $2, $3, $4)", [
+    slug,
+    `https://example.com/${slug}`,
+    createdAt,
+    hits,
+  ]);
+}
+
+function expectError(res: { statusCode: number; json(): unknown; headers: Record<string, unknown> }, status: number, code: string) {
+  expect(res.statusCode).toBe(status);
+  expect(res.headers["content-type"]).toBe("application/json; charset=utf-8");
+  const body = res.json() as { error: string; message: string };
+  expect(body.error).toBe(code);
+  expect(typeof body.message).toBe("string");
+  expect(Object.keys(body).sort()).toEqual(["error", "message"]);
+}
+
+describe("POST /api/links", () => {
+  it("creates a link with a chosen slug: 201, Location, link object", async () => {
+    const res = await create({ url: "https://example.org/a/very/long/path?q=1", slug: "my-link" });
+    expect(res.statusCode).toBe(201);
+    expect(res.headers["content-type"]).toBe("application/json; charset=utf-8");
+    expect(res.headers.location).toBe("/api/links/my-link");
+    expect(res.json<unknown>()).toEqual({
+      slug: "my-link",
+      url: "https://example.org/a/very/long/path?q=1",
+      short_url: `${BASE_URL}/r/my-link`,
+      created_at: expect.stringMatching(ISO_MS) as unknown,
+      hits: 0,
+      last_hit_at: null,
+    });
+  });
+
+  it("generates a 7-character [a-z0-9] slug when none is given", async () => {
+    const res = await create({ url: "http://example.org" });
+    expect(res.statusCode).toBe(201);
+    const link = res.json<{ slug: string }>();
+    expect(link.slug).toMatch(/^[a-z0-9]{7}$/);
+    expect(res.headers.location).toBe(`/api/links/${link.slug}`);
+  });
+
+  it("accepts slugs of 3 and 32 characters", async () => {
+    expect((await create({ url: "https://e.org", slug: "abc" })).statusCode).toBe(201);
+    expect((await create({ url: "https://e.org", slug: "a".repeat(32) })).statusCode).toBe(201);
+  });
+
+  it("accepts a URL of exactly 2048 characters", async () => {
+    const url = "https://example.com/" + "x".repeat(2048 - 20);
+    expect(url).toHaveLength(2048);
+    expect((await create({ url })).statusCode).toBe(201);
+  });
+
+  it.each([
+    ["missing", {}],
+    ["not a string", { url: 42 }],
+    ["relative", { url: "/just/a/path" }],
+    ["ftp", { url: "ftp://example.com/file" }],
+    ["javascript", { url: "javascript:alert(1)" }],
+    ["no host", { url: "http://" }],
+    ["too long", { url: "https://example.com/" + "x".repeat(2048 - 19) }],
+    ["empty", { url: "" }],
+  ])("rejects an invalid url (%s) with 400 invalid_url", async (_name, body) => {
+    expectError(await create(body), 400, "invalid_url");
+  });
+
+  it("rejects a body that is not a JSON object with 400 invalid_url", async () => {
+    expectError(
+      await t.app.inject({ method: "POST", url: "/api/links", headers: { "content-type": "application/json" }, payload: "{nope" }),
+      400,
+      "invalid_url",
+    );
+    expectError(await create([1, 2]), 400, "invalid_url");
+  });
+
+  it.each([
+    ["too short", "ab"],
+    ["too long", "a".repeat(33)],
+    ["uppercase", "MyLink"],
+    ["leading dash", "-abc"],
+    ["underscore", "ab_c"],
+    ["not a string", 123],
+    ["reserved seed- prefix", "seed-001"],
+    ["reserved seed- prefix, new number", "seed-999"],
+  ])("rejects an invalid slug (%s) with 400 invalid_slug", async (_name, slug) => {
+    expectError(await create({ url: "https://example.com", slug }), 400, "invalid_slug");
+  });
+
+  it("rejects a taken slug with 409 slug_taken", async () => {
+    expect((await create({ url: "https://a.example", slug: "taken" })).statusCode).toBe(201);
+    expectError(await create({ url: "https://b.example", slug: "taken" }), 409, "slug_taken");
+    const { rows } = await t.pool.query("SELECT url FROM links WHERE slug = 'taken'");
+    expect(rows).toEqual([{ url: "https://a.example" }]);
+  });
+});
+
+describe("GET /api/links", () => {
+  it("lists newest first, then slug asc, with defaults limit 20 offset 0", async () => {
+    await insertAt("old-one", "2026-01-01T00:00:00Z");
+    await insertAt("same-b", "2026-02-01T00:00:00Z");
+    await insertAt("same-a", "2026-02-01T00:00:00Z");
+    await insertAt("newest", "2026-03-01T00:00:00Z");
+    const res = await t.app.inject({ method: "GET", url: "/api/links" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ items: Array<{ slug: string }>; total: number; limit: number; offset: number }>();
+    expect(body.items.map((l) => l.slug)).toEqual(["newest", "same-a", "same-b", "old-one"]);
+    expect(body).toMatchObject({ total: 4, limit: 20, offset: 0 });
+    expect(body.items[0]).toEqual({
+      slug: "newest",
+      url: "https://example.com/newest",
+      short_url: `${BASE_URL}/r/newest`,
+      created_at: "2026-03-01T00:00:00.000Z",
+      hits: 0,
+      last_hit_at: null,
+    });
+  });
+
+  it("pages with limit and offset; total counts all links", async () => {
+    for (let i = 1; i <= 5; i++) await insertAt(`link-${i}`, `2026-01-0${i}T00:00:00Z`);
+    const page = (q: string) => t.app.inject({ method: "GET", url: `/api/links?${q}` }).then((r) => r.json<{ items: Array<{ slug: string }>; total: number; limit: number; offset: number }>());
+    const p = await page("limit=2&offset=1");
+    expect(p.items.map((l) => l.slug)).toEqual(["link-4", "link-3"]);
+    expect(p).toMatchObject({ total: 5, limit: 2, offset: 1 });
+    const past = await page("limit=2&offset=10");
+    expect(past).toEqual({ items: [], total: 5, limit: 2, offset: 10 });
+    expect((await page("limit=1")).items).toHaveLength(1);
+    expect((await page("limit=100")).limit).toBe(100);
+  });
+
+  it("returns an empty list on an empty database", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/api/links" });
+    expect(res.json()).toEqual({ items: [], total: 0, limit: 20, offset: 0 });
+  });
+
+  it.each(["limit=0", "limit=101", "limit=-1", "limit=abc", "limit=", "limit=1.5", "offset=-1", "offset=x", "offset=", "offset=1e3", "limit=1&limit=2"])(
+    "rejects %s with 400 invalid_paging",
+    async (q) => {
+      expectError(await t.app.inject({ method: "GET", url: `/api/links?${q}` }), 400, "invalid_paging");
+    },
+  );
+});
+
+describe("GET /api/links/{slug}", () => {
+  it("returns the link object", async () => {
+    await create({ url: "https://example.com/x", slug: "get-me" });
+    const res = await t.app.inject({ method: "GET", url: "/api/links/get-me" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ slug: "get-me", url: "https://example.com/x", short_url: `${BASE_URL}/r/get-me` });
+  });
+
+  it("404 not_found for an unknown slug", async () => {
+    expectError(await t.app.inject({ method: "GET", url: "/api/links/nope" }), 404, "not_found");
+  });
+});
+
+describe("GET /r/{slug} (resolve)", () => {
+  it("redirects with 302, empty body, and records the hit in links and hits", async () => {
+    await create({ url: "https://example.com/target", slug: "go-to" });
+    const res = await t.app.inject({
+      method: "GET",
+      url: "/r/go-to",
+      headers: { "user-agent": "u".repeat(300), referer: "https://ref.example/" + "r".repeat(300) },
+    });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/target");
+    expect(res.body).toBe("");
+
+    const link = (await t.pool.query("SELECT id, hits, last_hit_at FROM links WHERE slug = 'go-to'")).rows[0] as {
+      id: number;
+      hits: number;
+      last_hit_at: Date;
+    };
+    expect(link.hits).toBe(1);
+    const hits = (await t.pool.query("SELECT link_id, at, user_agent, referrer FROM hits")).rows as Array<{
+      link_id: number;
+      at: Date;
+      user_agent: string;
+      referrer: string;
+    }>;
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.link_id).toBe(link.id);
+    expect(hits[0]?.at.getTime()).toBe(link.last_hit_at.getTime());
+    expect(hits[0]?.user_agent).toBe("u".repeat(256));
+    expect(hits[0]?.referrer).toHaveLength(256);
+
+    const api = await t.app.inject({ method: "GET", url: "/api/links/go-to" });
+    expect(api.json()).toMatchObject({ hits: 1, last_hit_at: link.last_hit_at.toISOString() });
+  });
+
+  it("stores NULL user agent and referrer when the headers are absent", async () => {
+    await create({ url: "https://example.com/", slug: "bare" });
+    await t.app.inject({ method: "GET", url: "/r/bare", headers: { "user-agent": undefined } });
+    const { rows } = await t.pool.query("SELECT user_agent, referrer FROM hits");
+    expect(rows).toEqual([{ user_agent: null, referrer: null }]);
+  });
+
+  it("404 not_found for an unknown slug, nothing recorded", async () => {
+    expectError(await t.app.inject({ method: "GET", url: "/r/nope" }), 404, "not_found");
+    const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM hits");
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it("records hit and counter together: concurrent resolves keep links.hits = rows in hits", async () => {
+    await create({ url: "https://example.com/", slug: "busy" });
+    const results = await Promise.all(Array.from({ length: 20 }, () => t.app.inject({ method: "GET", url: "/r/busy" })));
+    expect(results.every((r) => r.statusCode === 302)).toBe(true);
+    const { rows } = await t.pool.query(
+      "SELECT l.hits, (SELECT count(*) FROM hits h WHERE h.link_id = l.id)::int AS n FROM links l WHERE slug = 'busy'",
+    );
+    expect(rows).toEqual([{ hits: 20, n: 20 }]);
+  });
+
+  it("rolls back the counter when the hit insert fails (one transaction)", async () => {
+    await create({ url: "https://example.com/", slug: "atomic" });
+    // Make the hit insert fail after the counter update ran in the same transaction.
+    await t.pool.query("ALTER TABLE hits ADD CONSTRAINT no_hits CHECK (false) NOT VALID");
+    try {
+      const res = await t.app.inject({ method: "GET", url: "/r/atomic" });
+      expectError(res, 500, "internal_error");
+    } finally {
+      await t.pool.query("ALTER TABLE hits DROP CONSTRAINT no_hits");
+    }
+    const { rows } = await t.pool.query("SELECT hits, last_hit_at FROM links WHERE slug = 'atomic'");
+    expect(rows).toEqual([{ hits: 0, last_hit_at: null }]);
+  });
+});
+
+describe("GET /api/links/{slug}/stats", () => {
+  it("returns exactly the last 7 UTC days including today, oldest first, empty days as 0", async () => {
+    await create({ url: "https://example.com/", slug: "stat" });
+    const { rows } = await t.pool.query<{ id: number }>("SELECT id FROM links WHERE slug = 'stat'");
+    const id = rows[0]?.id;
+    // 3 hits today, 2 hits 6 days ago, 1 hit 7 days ago (outside the window).
+    await t.pool.query(
+      `INSERT INTO hits (link_id, at) SELECT $1, d FROM unnest(ARRAY[
+         date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+         date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+         date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+         (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '6 days') AT TIME ZONE 'UTC',
+         (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '6 days' + interval '23 hours 59 minutes') AT TIME ZONE 'UTC',
+         (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '1 second') AT TIME ZONE 'UTC' - interval '6 days'
+       ]::timestamptz[]) AS d`,
+      [id],
+    );
+    await t.pool.query("UPDATE links SET hits = 6, last_hit_at = now() WHERE id = $1", [id]);
+
+    const res = await t.app.inject({ method: "GET", url: "/api/links/stat/stats" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ slug: string; hits: number; last_hit_at: string; hits_by_day: Array<{ date: string; hits: number }> }>();
+    expect(Object.keys(body).sort()).toEqual(["hits", "hits_by_day", "last_hit_at", "slug"]);
+    expect(body.slug).toBe("stat");
+    expect(body.hits).toBe(6);
+    expect(body.last_hit_at).toMatch(ISO_MS);
+
+    const today = new Date();
+    const days = Array.from({ length: 7 }, (_, k) => {
+      const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 6 + k));
+      return d.toISOString().slice(0, 10);
+    });
+    expect(body.hits_by_day).toEqual(days.map((date, k) => ({ date, hits: k === 0 ? 2 : k === 6 ? 3 : 0 })));
+  });
+
+  it("a link without hits: last_hit_at null and seven zero days", async () => {
+    await create({ url: "https://example.com/", slug: "quiet" });
+    const body = (await t.app.inject({ method: "GET", url: "/api/links/quiet/stats" })).json<{
+      last_hit_at: null;
+      hits_by_day: Array<{ hits: number }>;
+    }>();
+    expect(body.last_hit_at).toBeNull();
+    expect(body.hits_by_day.map((d) => d.hits)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("404 not_found for an unknown slug", async () => {
+    expectError(await t.app.inject({ method: "GET", url: "/api/links/nope/stats" }), 404, "not_found");
+  });
+});
+
+describe("GET /api/stats", () => {
+  it("counts links, hits, hits in the last 24 h and the top 5 (ties: slug asc)", async () => {
+    await insertAt("aaa", "2026-01-01T00:00:00Z", 5);
+    await insertAt("bbb", "2026-01-01T00:00:00Z", 7);
+    await insertAt("ccc", "2026-01-01T00:00:00Z", 5);
+    await insertAt("ddd", "2026-01-01T00:00:00Z", 1);
+    await insertAt("eee", "2026-01-01T00:00:00Z", 0);
+    await insertAt("fff", "2026-01-01T00:00:00Z", 9);
+    const ids = (await t.pool.query<{ id: number }>("SELECT id FROM links WHERE slug = 'aaa'")).rows;
+    await t.pool.query("INSERT INTO hits (link_id, at) VALUES ($1, now() - interval '1 hour'), ($1, now() - interval '25 hours')", [
+      ids[0]?.id,
+    ]);
+    const res = await t.app.inject({ method: "GET", url: "/api/stats" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ links: number; hits: number; hits_24h: number; top: Array<{ slug: string; hits: number; short_url: string }> }>();
+    expect(body).toMatchObject({ links: 6, hits: 27, hits_24h: 1 });
+    expect(body.top.map((l) => [l.slug, l.hits])).toEqual([
+      ["fff", 9],
+      ["bbb", 7],
+      ["aaa", 5],
+      ["ccc", 5],
+      ["ddd", 1],
+    ]);
+    expect(body.top[0]?.short_url).toBe(`${BASE_URL}/r/fff`);
+  });
+
+  it("is all zeros on an empty database", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/api/stats" });
+    expect(res.json()).toEqual({ links: 0, hits: 0, hits_24h: 0, top: [] });
+  });
+});
+
+describe("health, readiness, version", () => {
+  it("/healthz 200 {status: ok}", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/healthz" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: "ok" });
+  });
+
+  it("/readyz 200 when the database is reachable and migrated", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/readyz" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: "ok" });
+  });
+
+  it("/readyz 503 not_ready when the database is not migrated", async () => {
+    const db = await createTestDatabase();
+    const pool = createPool(db.url);
+    const app = buildApp({ config: loadConfig({}), pool });
+    try {
+      expectError(await app.inject({ method: "GET", url: "/readyz" }), 503, "not_ready");
+    } finally {
+      await app.close();
+      await pool.end();
+      await db.drop();
+    }
+  });
+
+  it("/readyz 503 not_ready when the database is unreachable; /healthz still 200", async () => {
+    const app = buildApp({ config: loadConfig({ DATABASE_URL: "postgres://x:y@127.0.0.1:1/none" }) });
+    try {
+      expectError(await app.inject({ method: "GET", url: "/readyz" }), 503, "not_ready");
+      expect((await app.inject({ method: "GET", url: "/healthz" })).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("/version reports the settings", async () => {
+    const app = buildApp({
+      config: loadConfig({ APP_VERSION: "3f9c2a1b7d4e", APP_COMMIT: "abc123", APP_ENV: "qa", TESTBED_PROJECT: "b" }),
+    });
+    const res = await app.inject({ method: "GET", url: "/version" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ version: "3f9c2a1b7d4e", commit: "abc123", env: "qa", project: "b" });
+    await app.close();
+  });
+});
+
+describe("unknown paths and wrong methods", () => {
+  it.each(["/", "/nope", "/api", "/api/links/a/b/c", "/r", "/api/stats/x"])("GET %s -> 404 not_found", async (url) => {
+    expectError(await t.app.inject({ method: "GET", url }), 404, "not_found");
+  });
+
+  it.each([
+    ["DELETE", "/api/links"],
+    ["PUT", "/api/links"],
+    ["POST", "/api/links/x"],
+    ["DELETE", "/api/links/x"],
+    ["PATCH", "/api/links/x/stats"],
+    ["POST", "/api/stats"],
+    ["POST", "/r/x"],
+    ["DELETE", "/healthz"],
+    ["POST", "/readyz"],
+    ["PUT", "/version"],
+  ])("%s %s -> 405 method_not_allowed with Allow", async (method, url) => {
+    const res = await t.app.inject({ method: method as "GET", url });
+    expectError(res, 405, "method_not_allowed");
+    expect(res.headers.allow).toContain("GET");
+  });
+
+  it("405 on /api/links lists GET and POST in Allow", async () => {
+    const res = await t.app.inject({ method: "DELETE", url: "/api/links" });
+    expect(String(res.headers.allow).split(", ")).toEqual(expect.arrayContaining(["GET", "POST"]));
+  });
+});
+
+describe("CORS", () => {
+  it("answers Access-Control-Allow-Origin for an allowed origin", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/api/stats", headers: { origin: "http://web.test" } });
+    expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+    expect(res.headers.vary).toContain("Origin");
+    const other = await t.app.inject({ method: "GET", url: "/api/links", headers: { origin: "http://other.test" } });
+    expect(other.headers["access-control-allow-origin"]).toBe("http://other.test");
+  });
+
+  it("also on errors (the frontend shows API errors)", async () => {
+    const res = await create({ url: "nope" });
+    expect(res.statusCode).toBe(400);
+    const withOrigin = await t.app.inject({ method: "POST", url: "/api/links", headers: { origin: "http://web.test" }, payload: { url: "x" } });
+    expect(withOrigin.headers["access-control-allow-origin"]).toBe("http://web.test");
+  });
+
+  it("no Access-Control-Allow-Origin for an origin not in CORS_ORIGINS", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/api/stats", headers: { origin: "http://evil.test" } });
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("answers a preflight for POST /api/links", async () => {
+    const res = await t.app.inject({
+      method: "OPTIONS",
+      url: "/api/links",
+      headers: { origin: "http://web.test", "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+    expect(res.headers["access-control-allow-methods"]).toContain("POST");
+    expect(String(res.headers["access-control-allow-headers"]).toLowerCase()).toContain("content-type");
+  });
+
+  it("CORS_ORIGINS unset (default): no CORS headers at all", async () => {
+    const app = buildApp({ config: loadConfig({}) });
+    const res = await app.inject({ method: "GET", url: "/healthz", headers: { origin: "http://web.test" } });
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    await app.close();
+  });
+});

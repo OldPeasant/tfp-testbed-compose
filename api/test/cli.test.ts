@@ -100,11 +100,18 @@ describe("main command dispatch", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["migrate", "seed"])("%s is a stub: says 'not implemented' on stderr and returns 1", async (cmd) => {
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    expect(await main([cmd], {})).toBe(1);
-    expect(stderr).toHaveBeenCalledWith(`shortlinks ${cmd}: not implemented\n`);
+  it("migrate without DATABASE_URL rejects", async () => {
+    await expect(main(["migrate"], {})).rejects.toThrow("DATABASE_URL is not set");
   });
+
+  it.each([[["seed"]], [["seed", "--bogus"]], [["seed", "--if-empty", "--reset"]]])(
+    "seed with wrong options %j prints usage and returns 2",
+    async (argv) => {
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      expect(await main(argv, {})).toBe(2);
+      expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/^usage: shortlinks/));
+    },
+  );
 
   it.each([[[]], [["bogus"]], [["SERVE"]]])("prints usage and returns 2 for %j", async (argv) => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -173,10 +180,11 @@ describe("shortlinks CLI process", () => {
     expect(result.stderr).toContain("shortlinks: invalid PORT: 99999");
   });
 
-  it("migrate exits 1 with 'not implemented'", async () => {
-    const result = await runCli(["migrate"]);
+  it("migrate without DATABASE_URL exits 1 with the reason on stderr", async () => {
+    const result = await runCli(["migrate"], { env: { DATABASE_URL: "" } });
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("shortlinks migrate: not implemented");
+    expect(result.stderr).toContain("shortlinks: DATABASE_URL is not set");
+    expect(result.stdout).toBe("");
   });
 
   it("an unknown command exits 2 with usage", async () => {
@@ -191,8 +199,8 @@ describe("shortlinks CLI process", () => {
       const link = join(dir, "shortlinks-link.ts");
       symlinkSync(CLI_SOURCE, link);
       const result = await runCli(["seed"], { script: link });
-      expect(result.code).toBe(1);
-      expect(result.stderr).toContain("shortlinks seed: not implemented");
+      expect(result.code).toBe(2);
+      expect(result.stderr).toMatch(/^usage: shortlinks/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

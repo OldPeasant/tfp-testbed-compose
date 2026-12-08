@@ -2,6 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { main, parsePort } from "../src/cli.js";
+import { loadConfig } from "../src/config.js";
 import { createTestDatabase, type TestDatabase } from "./db.js";
 
 describe("test database", () => {
@@ -31,7 +32,7 @@ describe("test database", () => {
 
 describe("app", () => {
   it("answers /healthz with 200 {status: ok}", async () => {
-    const app = buildApp();
+    const app = buildApp({ config: loadConfig({}) });
     const res = await app.inject({ method: "GET", url: "/healthz" });
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
@@ -48,9 +49,7 @@ describe("cli", () => {
     expect(() => parsePort("70000")).toThrow(/invalid PORT/);
   });
 
-  it("exits non-zero for stub and unknown commands", async () => {
-    expect(await main(["migrate"])).toBe(1);
-    expect(await main(["seed", "--if-empty"])).toBe(1);
+  it("exits non-zero for unknown commands", async () => {
     expect(await main([])).toBe(2);
     expect(await main(["bogus"])).toBe(2);
   });
