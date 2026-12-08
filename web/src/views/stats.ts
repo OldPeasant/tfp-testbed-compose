@@ -9,18 +9,18 @@ import { errorBox, loading, type View } from "./common.js";
 export function statsView(api: ApiClient, slug: string): View {
   const el = h("section", { class: "view view-stats", "aria-labelledby": "view-title" });
   el.append(h("h1", { id: "view-title", class: "slug-title" }, slug), loading("Loading hits…"));
-  const ready = Promise.all([api.linkStats(slug), api.getLink(slug)]).then(
-    ([stats, link]) => {
+  // `.catch` after `.then`: a render failure (an answer of the wrong shape) also ends in the error box.
+  const ready = Promise.all([api.linkStats(slug), api.getLink(slug)])
+    .then(([stats, link]) => {
       el.replaceChildren(...renderStats(stats, link));
-    },
-    (err: unknown) => {
+    })
+    .catch((err: unknown) => {
       el.replaceChildren(
         h("h1", { id: "view-title", class: "slug-title" }, slug),
         errorBox(err),
         h("p", {}, h("a", { href: listHref() }, "Back to all links")),
       );
-    },
-  );
+    });
   return { el, ready };
 }
 

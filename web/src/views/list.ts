@@ -10,14 +10,15 @@ import { errorBox, loading, type View } from "./common.js";
 export function listView(api: ApiClient, page: number): View {
   const el = h("section", { class: "view view-list", "aria-labelledby": "view-title" });
   el.append(h("h1", { id: "view-title" }, "Links"), loading("Loading links…"));
-  const ready = api.listLinks(PAGE_SIZE, offsetForPage(page)).then(
-    (result) => {
+  // `.catch` after `.then`: a render failure (an answer of the wrong shape) also ends in the error box.
+  const ready = api
+    .listLinks(PAGE_SIZE, offsetForPage(page))
+    .then((result) => {
       el.replaceChildren(...renderList(result, page));
-    },
-    (err: unknown) => {
+    })
+    .catch((err: unknown) => {
       el.replaceChildren(h("h1", { id: "view-title" }, "Links"), errorBox(err));
-    },
-  );
+    });
   return { el, ready };
 }
 
