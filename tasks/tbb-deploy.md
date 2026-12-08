@@ -20,10 +20,11 @@ describes, driven by TFP's harness (`testbed/deploy b <env> <version>`).
 - [x] `deploy/dev.env`, `qa.env`, `prod.env` with the ports and settings of environments.md sections
       2 and 4, all faults off; the version only comes from the deploy (`APP_VERSION`).
   - verified (2026-12-08 09:56+0100 by dell26/agent-1): deploy/{dev,qa,prod}.env: APP_ENV, BASE_URL 818x, CORS_ORIGINS 819x, API_BASE_URL, LOG_LEVEL=info, ports 818x/819x/548x, FAULT_* 0/all, no APP_VERSION/APP_COMMIT (version from shell or --env-file of the deploy; compose fails with :? without it); asserted in deploy-compose.test.ts -> passed; live: curl /config.js on 8191/8192/8193 -> API_BASE_URL 8181/8182/8183
-- [ ] All three environments up at the same time as separate compose projects, isolated (own
+- [x] All three environments up at the same time as separate compose projects, isolated (own
       network, volume, ports): `curl localhost:818<1|2|3>/version` reports the version and env,
       `/r/seed-001` redirects, the frontend on `819<1|2|3>` lists links. Use TFP's `testbed/deploy`
       if it exists (`tb-harness`), otherwise the documented `docker compose` command, and say which.
+  - verified (2026-12-08 09:56+0100 by dell26/agent-1): No tb-harness here: documented command 'docker compose -p <proj> -f deploy/compose.yaml --env-file deploy/<env>.env --env-file <APP_VERSION=781450438b32 file> up -d --wait' with locally built images (docker build of commit 7814504..., not pushed), projects tfp-testbed-b-dev, tbb-verify-qa, tbb-verify-prod (see assumption) up together: curl localhost:818{1,2,3}/version -> version 781450438b32 env dev/qa/prod; /r/seed-001 -> 302 https://example.com/seed/001 on all three; separate networks <proj>_default and volumes <proj>_db-data, ports bound 127.0.0.1; frontends 819{1,2,3} in headless Firefox (puppeteer-core) -> list renders 50 seed links, 0 console errors; CORS allow-origin http://localhost:8192 on 8182
 - [ ] Redeploying the same version with `FAULT_ERROR_RATE=1` on QA makes `/r/seed-001` answer 500
       on QA only.
 - ASSUMPTION (2026-12-08 09:49+0100 by dell26/agent-1): tb-harness (testbed/deploy) is not available in this clone, and the shared stack is not running: verified with the documented docker compose command (via scripts/deploy/up.sh and docker compose --env-file deploy/<env>.env --env-file <version file>), with images built locally from a clean commit and not pushed, and the external network tfp-testbed-obs created by hand for the test and removed afterwards
