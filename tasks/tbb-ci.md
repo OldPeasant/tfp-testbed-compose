@@ -22,3 +22,4 @@ Every push to main is tested, built once into images and scanned, with no logic 
 - [ ] A workflow run on GitHub went green for a commit of this task (link in the evidence). If
       Actions or GHCR isn't available to the project, hold with that note.
 - [ ] Runtime versions in CI (Node, Postgres for tests) are the ones the check uses.
+- ASSUMPTION (2026-12-08 09:32+0100 by dell26/agent-1): CI also runs on push to wip/** (not only main), so a task's work is tested/built/scanned before done pushes it to main; build pushes ghcr.io/<owner>/<repo>/{api,web}:<12-char sha> for those commits too (immutable sha tags, harmless)
