@@ -19,8 +19,9 @@ disposable Postgres.
 - [x] `api`: a `shortlinks` CLI with `serve`, `migrate`, `seed` (stubs that exit non-zero with "not
       implemented" are fine except `serve`, which answers `/healthz`, on Fastify).
   - verified (2026-12-08 08:59+0100 by dell26/agent-1): docker run tbb-api:scaffold (serve) + curl 127.0.0.1:18080/healthz -> 200 {"status":"ok"} (Fastify); docker run tbb-api:scaffold migrate -> exit 1 'shortlinks migrate: not implemented'; api/test/cli.test.ts covers serve/migrate/seed/unknown -> pass
-- [ ] API test setup starts a disposable Postgres 17 container (Docker) once per run and gives tests
+- [x] API test setup starts a disposable Postgres 17 container (Docker) once per run and gives tests
       an empty database; one smoke test uses it.
+  - verified (2026-12-08 08:59+0100 by dell26/agent-1): api/test/setup.ts globalSetup starts postgres:17-alpine via docker once per run; smoke.test.ts checks server_version_num 17xxxx and no tables in the DB from createTestDatabase(); npm test -w api -> pass; docker ps --filter label=tfp-testbed-b=test-postgres afterwards -> empty
 - [ ] `scripts/check.sh` runs lint, `tsc --noEmit` and tests of both workspaces; `.taskcheck` calls
       it. It passes on a clean clone and takes < 2 min (time recorded in the evidence).
 - [ ] `api/Dockerfile` (entrypoint `shortlinks`, default command `serve`, non-root) and
