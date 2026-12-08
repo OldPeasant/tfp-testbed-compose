@@ -5,7 +5,7 @@ owner: dell26/agent-1
 deps: []
 touches: [package.json,package-lock.json,.nvmrc,tsconfig.base.json,eslint.config.js,api/package.json,api/tsconfig.json,api/src/cli.ts,api/test/setup.ts,api/test/smoke.test.ts,api/Dockerfile,web/package.json,web/tsconfig.json,web/Dockerfile,scripts/check.sh,.taskcheck,.dockerignore,docs/ARCHITECTURE.md]
 prio: 1
-lease_until: 2026-12-08T08:10:19Z
+lease_until: 2026-12-08T08:15:17Z
 ---
 ## Goal
 
