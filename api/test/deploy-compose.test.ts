@@ -414,6 +414,20 @@ describe("scripts/deploy/up.sh", () => {
     expect(r.env).toEqual({ APP_VERSION: VERSION, APP_COMMIT: COMMIT });
   });
 
+  it("a stray APP_VERSION in its shell is replaced by the version argument", () => {
+    const r = up(sandbox(), ["qa", VERSION], { APP_COMMIT: COMMIT, APP_VERSION: "fedcba987654" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.env).toEqual({ APP_VERSION: VERSION, APP_COMMIT: COMMIT });
+  });
+
+  it("names the rejected argument and the five accepted FAULT_* names", () => {
+    const r = up(sandbox(), ["dev", VERSION, "FAULT_FOO=1"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("'FAULT_FOO=1'");
+    for (const name of ["FAULT_ERROR_RATE", "FAULT_LATENCY_MS", "FAULT_LATENCY_JITTER_MS",
+      "FAULT_SLOW_QUERY_MS", "FAULT_ROUTES"]) expect(r.stderr).toContain(name);
+  });
+
   it("passes the deliberate overrides IMAGE_REGISTRY and OTEL_EXPORTER_OTLP_ENDPOINT through", () => {
     const r = up(sandbox(), ["qa", VERSION], {
       APP_COMMIT: COMMIT, IMAGE_REGISTRY: "registry.example.test:5000",
