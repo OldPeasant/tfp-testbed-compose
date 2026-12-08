@@ -19,8 +19,9 @@ Every push to main is tested, built once into images and scanned, with no logic 
 - [x] `build.sh` builds the `api` and `web` images once and pushes them to GHCR, tagged with the
       version of environments.md section 3 (12-character commit sha).
   - verified (2026-12-08 09:43+0100 by dell26/agent-1): Actions run 48021878996 (commit b68e8dda263a) build job: sh scripts/ci/build.sh -> success; docker manifest inspect ghcr.io/oldpeasant/tfp-testbed-compose/api:b68e8dda263a and .../web:b68e8dda263a -> both exist (also :ac83781e2d3f from run 48021085196); tag = first 12 chars of sha, unit-tested in ci-scripts.test.ts
-- [ ] `scan.sh` runs a dependency scan with Trivy (TFP D26, D29) and uploads its JSON report as a
+- [x] `scan.sh` runs a dependency scan with Trivy (TFP D26, D29) and uploads its JSON report as a
       workflow artifact (for TFP's `scan.py import` once `p1-dep-scan` lands).
+  - verified (2026-12-08 09:44+0100 by dell26/agent-1): Actions run 48021878996 scan job: sh scripts/ci/scan.sh (Trivy 0.77.0 pinned by digest, fs --scanners vuln) -> success, artifact trivy-deps (4332 bytes) uploaded; locally the same trivy fs command on the repo -> JSON report, Target package-lock.json, 0 vulnerabilities
 - [ ] A workflow run on GitHub went green for a commit of this task (link in the evidence). If
       Actions or GHCR isn't available to the project, hold with that note.
 - [ ] Runtime versions in CI (Node, Postgres for tests) are the ones the check uses.
