@@ -1,10 +1,11 @@
 ---
 title: Fault injection switches
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [tbb-signals]
 touches: [api/src,api/test]
 prio: 1
+lease_until: 2026-12-08T09:19:11Z
 ---
 ## Goal
 
