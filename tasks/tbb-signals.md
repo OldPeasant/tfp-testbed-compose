@@ -1,10 +1,11 @@
 ---
 title: Traces, metrics and JSON logs as specified
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [tbb-api]
 touches: [api/src,api/test]
 prio: 1
+lease_until: 2026-12-08T08:55:16Z
 ---
 ## Goal
 
