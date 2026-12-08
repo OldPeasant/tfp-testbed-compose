@@ -16,8 +16,9 @@ disposable Postgres.
 - [x] npm workspaces `api/` and `web/`, Node 24 pinned (`.nvmrc`, `engines`), TypeScript strict,
       ESLint, Vitest with `@vitest/coverage-v8`; `package-lock.json` committed.
   - verified (2026-12-08 08:59+0100 by dell26/agent-1): inspected package.json (workspaces api, web; engines node >=24 <25), .nvmrc=24, tsconfig.base.json strict, eslint.config.js (typescript-eslint type-aware), vitest 5.1.2 + @vitest/coverage-v8 5.1.2, package-lock.json committed; npm ci on clean clone /tmp/tbb-clean-1 -> ok
-- [ ] `api`: a `shortlinks` CLI with `serve`, `migrate`, `seed` (stubs that exit non-zero with "not
+- [x] `api`: a `shortlinks` CLI with `serve`, `migrate`, `seed` (stubs that exit non-zero with "not
       implemented" are fine except `serve`, which answers `/healthz`, on Fastify).
+  - verified (2026-12-08 08:59+0100 by dell26/agent-1): docker run tbb-api:scaffold (serve) + curl 127.0.0.1:18080/healthz -> 200 {"status":"ok"} (Fastify); docker run tbb-api:scaffold migrate -> exit 1 'shortlinks migrate: not implemented'; api/test/cli.test.ts covers serve/migrate/seed/unknown -> pass
 - [ ] API test setup starts a disposable Postgres 17 container (Docker) once per run and gives tests
       an empty database; one smoke test uses it.
 - [ ] `scripts/check.sh` runs lint, `tsc --noEmit` and tests of both workspaces; `.taskcheck` calls
