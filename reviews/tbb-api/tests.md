@@ -4,73 +4,68 @@ Date: 2026-12-08
 
 Task: tbb-api - Short-links API, migrations and baseline seed
 
-Scope: third test pass on the final code after the round 2 fixes. `git diff 3825c708..435a42d12e7989512736d2afd4a071faa87ff443 -- api`
-(base `git merge-base HEAD origin/main` = 3825c708 and HEAD 435a42d12e7989512736d2afd4a071faa87ff443
-supplied by the parent worker; the diff covers api/src (all 7 files), api/migrations and api/test,
-matching the task's `touches`). Focus: the round 2 changes in `api/src/app.ts` described in
-`reviews/tbb-api/fixes.md` "Round 2" (CR-4 OPTIONS preflight in onRequest + `invalid_url` mapping only
-for POST /api/links; CR-5 405 method list from `app.supportedMethods` incl. TRACE/QUERY; CR-6/TW-3
-FST_ERR_MAX_PARAM_LENGTH -> 404 not_found). Plus this pass's uncommitted test changes in
-`api/test/api.test.ts`. No uncommitted production changes. (`reviews/tbb-api/review.md` also shows as
-modified in the working tree; that is not from this pass.)
+Scope: fourth (final) test pass on HEAD cc3cf9be9d9470768eed4bac06a144b64f7439fe, base
+d33e1a6fbd33061521ab512897ea674865579b14 (`git merge-base HEAD origin/main`, supplied by the parent).
+Task diff `git diff d33e1a6f..HEAD -- api`: api/src (all 7 files), api/migrations, api/test, matching
+the task's `touches`. Since the third pass (435a42d) the only production change is "Round 3" in
+`reviews/tbb-api/fixes.md` (commit cc3cf9b): `api/src/app.ts` sets the Fastify option
+`maxParamLength: 16384` (CR-7 / TW-4) and keeps the FST_ERR_MAX_PARAM_LENGTH -> 404 mapping in
+`frameworkErrors` as a fallback. Also in scope: this pass's uncommitted test additions in
+`api/test/api.test.ts`. No uncommitted production changes. `reviews/tbb-api/review.md` also shows as
+modified in the working tree. This pass did not change it.
 
 Requirements:
-- `tasks/tbb-api.md` acceptance criteria and recorded assumptions (notes section)
-- `docs/testbed-spec.md` section 2 (line 72: "Unknown paths: 404 not_found. Wrong method on a known
-  path: 405 method_not_allowed."; unknown slug -> 404 not_found)
-- `reviews/tbb-api/fixes.md` (Round 2), the earlier `reviews/tbb-api/tests.md` (second pass, HEAD 41f50cc)
+- `tasks/tbb-api.md` acceptance criteria and recorded assumptions
+- `docs/testbed-spec.md` section 2 (unknown slug -> 404 not_found; "Wrong method on a known path: 405
+  method_not_allowed.")
+- `reviews/tbb-api/fixes.md` (Round 3), the third-pass `reviews/tbb-api/tests.md` (HEAD 435a42d)
 - `docs/ARCHITECTURE.md` (test and coverage commands), `AGENTS.md`
 
 ## Test files changed
 
 - `api/test/api.test.ts` (extended)
 
-No existing test was changed, weakened, skipped or removed.
+No existing test was changed, weakened, skipped or removed in this pass.
 
 ## Tests added or updated
 
-Count: 68 test cases (api.test.ts went from 152 to 220; `npm test -w api` from 213 to 281)
+Count: 5 test cases (api.test.ts went from 224 to 229, `npm test -w api` from 285 to 290)
 
-Check of the fixer's round 2 tests: CR-4 has 3 OPTIONS-with-bad-body tests, CR-5 has 5 TRACE/QUERY
-tests, CR-6 is covered by the 3 earlier TW-3 tests (now passing). Gaps closed in this pass:
+Checking the fixer's round 3 tests: the TW-4 test (`DELETE /r/<101 a>` -> 405) is unchanged and now
+passes. The 3 new OPTIONS preflight cases with an over-long slug and the new 16385-character fallback
+test pass. The adapted message test ("an over-long slug 404 message names the slug without the query
+string") is not weaker: the path assertion moved to the fallback test, and the routed message is now
+asserted exactly in this pass's boundary test.
 
-- CR-4 `invalid_url` limited to POST /api/links (by route pattern): POST /api/links with
-  `application/xml`, `text/plain`, an empty JSON body, and malformed JSON with a query string
-  (`/api/links?src=test`) still answer 400 invalid_url and create nothing (4 tests). Note: Fastify 5
-  parses no body for GET/HEAD/TRACE, and every other body-carrying method on a known path is answered
-  in onRequest (405 or preflight), so the non-create body-error branch has no reachable route today.
-- CR-4 preflight in onRequest: OPTIONS with a malformed JSON body on each of the 8 known paths answers
-  204 with exact `Access-Control-Allow-Methods`, `Allow`, `Access-Control-Allow-Headers`,
-  `Access-Control-Max-Age` and Allow-Origin (8 tests); OPTIONS with a body over the size limit is 204,
-  not 413; OPTIONS with a valid JSON create body creates nothing.
-- CR-5 405 list from `app.supportedMethods`: a guard test that the routed method set is exactly
-  GET, HEAD, TRACE, DELETE, OPTIONS, PATCH, PUT, POST, QUERY; and the full matrix of every non-own
-  method on every known path (47 tests) -> 405 method_not_allowed with Allow exactly the route's
-  methods + HEAD + OPTIONS (also proves no 405 route lists TRACE/QUERY in Allow).
-- CR-6 FST_ERR_MAX_PARAM_LENGTH -> 404: 100-character (at the router limit, normal route) and
-  101-character (framework error) slugs both 404 on resolve and link; the over-long 404 carries
-  Allow-Origin + Expose-Headers for an allowed origin and only `Vary: Origin` for another; the 404
-  message names the path without the query string; HEAD with an over-long slug is 404 and records no
-  hit; other framework errors (malformed percent-encoding) still keep 400 bad_request.
-- Wrong method with an over-long slug (`DELETE /r/<101 a>`) -> 405 (1 test, fails: TW-4).
+Gaps closed in this pass:
+
+- TW-4 on the other slug routes: `PUT /api/links/<101 a>`, `DELETE /api/links/<101 a>/stats` and
+  `POST /r/<101 a>` -> 405 method_not_allowed with exactly `Allow: GET, HEAD, OPTIONS` (3 cases).
+- maxParamLength boundary: a slug of exactly 16384 characters is routed (GET -> 404 with the route's
+  own message `no link <slug>`, DELETE -> 405). A 16385-character slug reaches the fallback (message
+  exactly `no route for GET /r/<slug>`) (1 test). This shows that the limit is 16384 and that both
+  branches are reachable.
+- The assumption behind the fix, run over a real socket (listening app with port 0 and a raw TCP
+  request, not inject): a 4000-character slug answers `HTTP/1.1 404 Not Found` with the route's
+  `not_found` body. A request line with a 16400-character slug is rejected by Node with a 4xx status
+  before routing: not 404 and no `no route for` fallback message (1 test). This closes the round 3
+  "Not run: raw-socket probe" item in fixes.md.
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
 | AC1: migration creates `links`/`hits` exactly as section 3; `shortlinks migrate` applies it | seed.test.ts `migrate > *`, `migrate: failures and concurrency > *`, cli.test.ts | `npm test -w api` | Pass |
-| AC2: POST /api/links (201, Location, invalid_url incl. non-object bodies, invalid_slug, reserved `seed-`, slug_taken, generated slug + retry) | api.test.ts `POST /api/links > *` (incl. 4 new "POST with ... is still 400 invalid_url"); slug-retry.test.ts | `npm test -w api` | Pass |
-| AC2: GET /api/links paging | api.test.ts `GET /api/links > *` | `npm test -w api` | Pass |
-| AC2: GET /api/links/{slug}, /stats, /api/stats | api.test.ts corresponding describes | `npm test -w api` | Pass |
+| AC2: POST /api/links (201, Location, invalid_url, invalid_slug, reserved `seed-`, slug_taken, generated slug + retry) | api.test.ts `POST /api/links > *`; slug-retry.test.ts | `npm test -w api` | Pass |
+| AC2: GET /api/links paging; GET /api/links/{slug}, /stats, /api/stats | api.test.ts corresponding describes | `npm test -w api` | Pass |
 | AC2: resolve 302 + Location, hit in one transaction, unknown slug not recorded | api.test.ts `GET /r/{slug} (resolve) > *` | `npm test -w api` | Pass |
-| AC2: unknown slug -> 404 not_found, also over the router's 100-character limit (CR-6) | api.test.ts `error handling > an over-long (101-character) slug on ... is 404 not_found` (3), `a 100-character slug ... and a 101-character one both answer 404`, `an over-long slug 404 carries the CORS headers ...`, `... message names the path without the query string`, `HEAD with an over-long slug is 404 and records nothing` | `npm test -w api` | Pass |
+| AC2: unknown slug -> 404 not_found, any length (TW-3, CR-7) | api.test.ts `error handling > an over-long (101-character) slug on ... is 404 not_found` (3), `a 100-character slug ... both answer 404`, CORS on the 404, message without query string, HEAD records nothing, `a slug over maxParamLength (16385 ...)`, new `a slug of exactly maxParamLength (16384) is routed; 16385 uses the fallback`, new `over real HTTP a 4000-character slug is 404 ...` | `npm test -w api` | Pass |
+| AC2: wrong method on a known path 405, also with an over-long slug (TW-4, CR-7) | api.test.ts `unknown paths and wrong methods > wrong method with an over-long (101-character) slug is 405, like any unknown slug`, new `%s %s (over-long slug) is 405 with Allow GET, HEAD, OPTIONS` (3), 405 matrix (47) | `npm test -w api` | Pass |
+| AC2: CORS incl. preflight before body parsing (CR-4), also with an over-long slug (CR-7) | api.test.ts `CORS > *` incl. `OPTIONS %s (over-long slug) is the 204 preflight (CR-7)` (3) | `npm test -w api` | Pass |
 | AC2: /healthz, /readyz, /version | api.test.ts `health, readiness, version > *`; seed.test.ts | `npm test -w api` | Pass |
-| AC2: unknown path 404, wrong method on a known path 405 (CR-3 before body parsing, CR-5 TRACE/QUERY) | api.test.ts `unknown paths and wrong methods > *` (incl. new 47-case method matrix and routed-method guard) | `npm test -w api` | Pass |
-| AC2: wrong method on a known path 405 whatever the slug, also an over-long one | api.test.ts `unknown paths and wrong methods > wrong method with an over-long (101-character) slug is 405, like any unknown slug` | `npm test -w api` | Fail (TW-4) |
-| AC2: CORS incl. preflight answered before body parsing (CR-4) | api.test.ts `CORS > *` (incl. 8 new per-path preflight tests, size-limit and no-write tests); config.test.ts | `npm test -w api` | Pass |
-| Section 2 error body + assumption #2 (framework 4xx keep status, `bad_request`) | api.test.ts `error handling > *` (incl. new "other framework errors are not turned into 404") | `npm test -w api` | Pass |
+| Section 2 error body + framework 4xx keep status with `bad_request` | api.test.ts `error handling > *` | `npm test -w api` | Pass |
 | AC3: `seed --if-empty` / `--reset`, 50 / 12750 / top, `--reset` exits 2 unless APP_ENV=dev | seed.test.ts, cli.test.ts | `npm test -w api` | Pass |
-| AC4: `sh .taskcheck` passes | whole check | `sh .taskcheck` | Fail: npm ci, lint, typecheck pass; api tests fail only on the TW-4 test (280/281); web 80/80 pass |
+| AC4: `sh .taskcheck` passes | whole check | `sh .taskcheck` | Pass ("check: ok"; api 290/290, web 80/80) |
 
 ## Focused test execution
 
@@ -80,7 +75,7 @@ Command:
 
 Result:
 
-Fail: 220 tests, 219 passed, 1 failed (TW-4). All round 2 fixer tests and the other new tests pass.
+Pass: 1 file, 229/229 tests.
 
 ## Full test execution
 
@@ -90,53 +85,52 @@ Command:
 
 Result:
 
-Fail: 7 files, 281 tests, 280 passed, 1 failed (TW-4 only).
+Pass: 7 files, 290/290 tests.
 
 ## .taskcheck
 
 Result:
 
-Fail. `sh .taskcheck`: board check ok, `npm ci` ok, lint ok, typecheck ok; api tests 280/281 (only
-the TW-4 test fails); web tests 5 files, 80/80 pass. Exit code 1.
+Pass. `sh .taskcheck` ended with "check: ok": api 7 files 290/290, web 5 files 80/80. Lint and
+typecheck are part of the check and passed.
 
 ## Bugs found
 
-### Wrong method with an over-long slug answers 404 instead of 405
+No new failing tests. One low-severity finding, which has no failing test because it does not violate
+an acceptance criterion:
+
+### Top-level `maxParamLength` emits a Fastify deprecation warning on every buildApp
 
 Finding ID:
 
-`TW-4`
+`TW-5`
 
 Test:
 
-`api.test.ts > unknown paths and wrong methods > wrong method with an over-long (101-character) slug is 405, like any unknown slug`
+None failing. Observed in the output of every test run above: each `buildApp()` writes
+`[FSTDEP022] FastifyWarning: The router options for maxParamLength property access is deprecated.
+Please use "options.routerOptions" instead ... will be removed in fastify@6.` to stderr. This
+includes the serve process that cli.test.ts starts.
 
 Production source:
 
-`api/src/app.ts:93-99` (`frameworkErrors`: FST_ERR_MAX_PARAM_LENGTH -> 404 not_found for every method)
+`api/src/app.ts:96` (`maxParamLength: 16384` as a top-level Fastify option; fastify 5.12.8
+`lib/route.js` `buildRouterOptions` warns for any top-level router key)
 
 Requirement:
 
-testbed-spec section 2, line 72: "Wrong method on a known path: 405 method_not_allowed." The path
-`/r/{slug}` is known whatever the slug; the existing test `wrong method on a known path is 405 even
-for a slug that does not exist` establishes that the 405 does not depend on the slug. The CR-6 fix
-treats an over-long slug as "just an unknown slug", so the method rule should still apply to it.
+Maintainability, not a contract requirement: the setting is deprecated and will be removed in
+fastify@6. If it is silently ignored after an upgrade, TW-4 comes back (the TW-4 tests would catch
+that). Each process start also writes a non-JSON warning line to stderr.
 
 Expected behavior:
 
-`DELETE /r/aaaa...(101 a)` answers `405 {"error": "method_not_allowed", ...}` with
-`Allow: GET, HEAD, OPTIONS`, like `DELETE /r/does-not-exist`.
+No deprecation warning, e.g. `routerOptions: { maxParamLength: 16384 }`, which fastify 5.12.8
+supports (`fastify.d.ts` `routerOptions`).
 
 Actual behavior:
 
-`404 {"error": "not_found", ...}`: Fastify raises FST_ERR_MAX_PARAM_LENGTH before routing, so the
-405 route never runs and `frameworkErrors` answers 404 for any method. The same root cause makes
-`OPTIONS /r/<101 a>` (a preflight) answer 404 instead of 204 (observed in reasoning from the code path,
-no separate test added since it shares the cause). Before the CR-6 fix this was 414 bad_request, so
-it is not a regression from 405. Possible fixes (parent/fixer to decide): raise `maxParamLength` well
-above any realistic URL length so routing runs normally and the route answers 404/405/204, or make
-`frameworkErrors` answer by method for a known path pattern. If the parent decides a 404 is acceptable
-here, record an assumption instead; don't change the test to match the code without that decision.
+The FSTDEP022 warning is printed once per `buildApp()`. Behavior is otherwise correct.
 
 Severity:
 
@@ -144,50 +138,51 @@ Low
 
 Fix required:
 
-`Yes — production code must be fixed by the parent worker / fixer.`
+`Yes — production code must be fixed by the parent worker / fixer.` (Low. The parent decides whether
+it belongs in this task. The existing tests cover the behavior if the option is moved.)
 
 ### Earlier findings
 
-TW-1, TW-2 (first pass) and TW-3 (second pass) are fixed: their tests pass on 435a42d.
+- TW-1, TW-2 (first pass) and TW-3 (second pass): fixed; their tests pass on cc3cf9b.
+- TW-4 (third pass, wrong method with an over-long slug answered 404): fixed by round 3
+  (`maxParamLength: 16384`). Its test `wrong method with an over-long (101-character) slug is 405, like
+  any unknown slug` passes unchanged. This pass adds 3 more passing cases on the other slug routes.
 
 ## Coverage
 
-Status: verified for the passing test set; the single failing TW-4 test was excluded by name in the
-coverage run (vitest writes no coverage report when a test fails: the plain `npm run coverage -w api`
-exited 1 and produced no `api/coverage/` directory). A diagnostic run with
-`--coverage.reportOnFailure` (CLI flag, config unchanged) gave identical counters.
+Status: verified (the full api suite passed, exit 0, and a fresh report was written).
 
 Metric: whole-file coverage of task-changed production files.
-Changed-line coverage: not measured. The tooling has no changed-line mode. All 7 files in api/src are
-added or materially changed by the task (config.ts, db.ts, links.ts, migrate.ts, seed.ts are new), so
-whole-file equals changed-file coverage for the new files.
+Changed-line coverage: not measured. The tooling has no changed-line mode. All 7 api/src files are
+added or materially changed by the task, so whole-file coverage is task-file coverage.
 
 Evidence:
 - Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: tbb-api; base
-  3825c708 (`git merge-base HEAD origin/main`, from the parent); HEAD
-  435a42d12e7989512736d2afd4a071faa87ff443; scope `git diff 3825c708..HEAD -- api` from the parent,
-  checked against `git diff --stat` and the task's `touches`.
-- Source/test snapshot identifier (including uncommitted inputs): production = HEAD 435a42d, no
-  uncommitted production changes (git blob api/src/app.ts 214240df09e7d273190d0512cc0ac3565a0fb819,
-  cli.ts 95766729ca68, config.ts e73e91ce7a23, db.ts 968287ed0873, links.ts 3135a7279bd8, migrate.ts
-  e6caa9a25082, seed.ts feb15b189b5a). Only uncommitted test input: api/test/api.test.ts git blob
-  1b704cea15cc0d3a7e1745dc99aa2caeeb4eff16. Other test files unchanged from HEAD.
-- Exact included files; renamed/deleted/excluded files and reasons: api/src/app.ts, cli.ts,
-  config.ts, db.ts, links.ts, migrate.ts, seed.ts (all measured; the summary total sums exactly these
-  7). api/migrations/001_links_hits.sql can't be instrumented (SQL); the schema test checks it. Test
-  files excluded. No renames or deletions.
+  d33e1a6fbd33061521ab512897ea674865579b14 (from the parent); HEAD
+  cc3cf9be9d9470768eed4bac06a144b64f7439fe; scope `git diff d33e1a6f..HEAD -- api`, checked
+  against `git diff --stat` (8 task commits, 29ff310..cc3cf9b).
+- Source/test snapshot identifier (including uncommitted inputs): production = HEAD cc3cf9b, no
+  uncommitted production changes (git blobs: app.ts 8dcdbbce2aa0e622c12f981f61d72c03bf7c8702, cli.ts
+  95766729ca68, config.ts e73e91ce7a23, db.ts 968287ed0873, links.ts 3135a7279bd8, migrate.ts
+  e6caa9a25082, seed.ts feb15b189b5a). The only uncommitted test input is api/test/api.test.ts, git
+  blob e6b939894f11e34122fe2eaddbe6eb153a13477f. The other test files match HEAD.
+- Exact included files; renamed/deleted/excluded files and reasons: api/src/app.ts, cli.ts, config.ts,
+  db.ts, links.ts, migrate.ts, seed.ts. All 7 are measured, and the summary total sums exactly these
+  files. api/migrations/001_links_hits.sql is SQL and cannot be instrumented; the schema tests check
+  it. Test files are excluded. No renames or deletions.
 - Provider/version, command, working directory, and test selection: @vitest/coverage-v8 5.1.2 with
-  vitest 5.1.2; `npm run coverage -w api -- -t '^(?!.*like any unknown slug).*$'` from the repo root
-  (vitest runs in api/); 7 test files, 280 tests run, 1 skipped by the name filter (TW-4).
-- Run start/completion time and exit status: start 2026-12-08 09:21:18 (local), duration 2.35 s;
-  exit 0 (7 files passed, 280 passed, 1 skipped).
-- Generated report paths and report hashes/run identifier: api/coverage/coverage-summary.json git blob
-  f8b62a708cb175cfd1e006bd50e47e63d4835f59; api/coverage/index.html, api/coverage/app.ts.html.
-  Vitest cleans the reports directory before a run (default `coverage.clean`).
-- Evidence outputs are fresh and inputs stayed unchanged: yes; the blob hashes of all src files and
-  api.test.ts taken after the run match the ones taken before it.
-- Final run after latest test additions and production fixes: yes for the code at 435a42d and these
-  tests. If TW-4 is fixed, coverage must be measured again.
+  vitest 5.1.2; `npm run coverage -w api` run from the repo root (vitest runs in api/); all 7 test
+  files, 290 tests, no filter.
+- Run start/completion time and exit status: start 2026-12-08 09:25:48 (local), duration 2.42 s,
+  report written 09:25:50; exit 0 (290 passed).
+- Generated report paths and report hashes/run identifier: api/coverage/coverage-summary.json (git
+  blob f8b62a708cb175cfd1e006bd50e47e63d4835f59, mtime 2026-12-08 09:25:50), api/coverage/index.html.
+  Vitest cleans the reports directory before each run. The summary bytes are identical to the third
+  pass because the counters are identical (see below). The mtime shows that this run rewrote the file.
+- Evidence outputs are fresh and inputs stayed unchanged: yes. The blob hashes of app.ts and
+  api.test.ts after the run match the hashes taken before it.
+- Final run after latest test additions and production fixes: yes (HEAD cc3cf9b plus this pass's
+  tests). If TW-5 is fixed, coverage must be measured again.
 
 Values below use covered/total (percentage); zero-denominator or unsupported metrics are N/A.
 
@@ -202,33 +197,33 @@ Values below use covered/total (percentage); zero-denominator or unsupported met
 | `api/src/seed.ts` | 27/27 (100%) | 4/4 (100%) | 6/6 (100%) | 26/26 (100%) |
 | Total (summed counters, all 7 files, none missing) | 324/339 (95.6%) | 177/192 (92.2%) | 72/79 (91.1%) | 287/299 (96.0%) |
 
-Second pass (HEAD 41f50cc) for comparison: app.ts 128/129 statements, 76/82 branches; total branches
-172/187. The new FST_ERR_MAX_PARAM_LENGTH branch (app.ts:95-98) and the `isCreate` condition are covered.
+The round 3 change adds only an object property, so it adds no statements or branches. The
+FST_ERR_MAX_PARAM_LENGTH fallback branch (app.ts:100-104) is still covered, now by the 16385-character
+inject tests.
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `api/src/app.ts:162, 177` (405 and OPTIONS route handler `throw`) | Safeguards; the 405 and the preflight are answered in onRequest | Unreachable by design; the 405 matrix and the preflight tests prove onRequest answers. Not material |
-| `api/src/app.ts:153` (`methods.includes("GET")` false branch) | A route without GET | Every route in `ROUTES` has GET; not reachable |
-| `api/src/app.ts:88` (`?? loadConfig()`), `:100` (fallback 400 for a non-4xx framework error), `:140`/`:143` (`e.message ?? ...` fallbacks), `:264` (`Array.isArray(v)` for repeated headers) | Defensive fallbacks | Not material; no test added |
-| `api/src/cli.ts:81-85, 113, 118-122` | CLI refusal/exit paths | Unchanged from earlier passes: exit paths run in child processes (cli.test.ts) that v8 in-process coverage doesn't instrument |
+| `api/src/app.ts:168, 183` (405 and OPTIONS route handler `throw`) | Safeguards; onRequest answers 405 and the preflight | Unreachable by design. The 405 matrix and the preflight tests show that onRequest answers. Not material |
+| `api/src/app.ts` remaining branches (`?? loadConfig()`, fallback 400 for a non-4xx framework error, `e.message ?? ...` fallbacks, `methods.includes("GET")` false, `Array.isArray(v)` for repeated headers) | Defensive fallbacks | Not material, as in the third pass; no test added |
+| `api/src/cli.ts:81-85, 113, 118-122` | CLI refusal and exit paths | These run in child processes (cli.test.ts), which in-process v8 coverage does not instrument |
 | `api/src/db.ts:26` (`setQueryObserver`) | Hook for tbb-signals | Out of scope (tbb-signals) |
 | `api/src/links.ts:101, 209` (`??` fallbacks) | Queries that always return a row | Not reachable with Postgres |
 | `api/src/migrate.ts:42` (`String(err)` branch) | Non-Error rejection | Not material |
 
 ## Unable to test
 
-- The body-error branch for non-create routes (`isCreate` false with a body-parse error, falling
-  through to `bad_request`): no route reaches the body parser except POST /api/links (GET/HEAD/TRACE
-  bodies are not parsed by Fastify 5; other methods are answered in onRequest). No follow-up needed.
-- HEAD on resolve: still recorded as an assumption (HEAD behaves like GET), not a contract requirement.
-- A crash between the two statements of resolve can't be simulated without fault hooks (tbb-faults);
-  the one-transaction rule is tested by a forced insert failure and concurrent resolves.
-- Coverage including the TW-4 test: not possible as a passing run until TW-4 is fixed (or decided).
+- Node rejecting an over-size request line is tested only with Node's default `maxHeaderSize`. A
+  process started with a raised `--max-http-header-size` would reach the fallback (still 404). No
+  follow-up needed.
+- The body-error branch for non-create routes: no route parses a body other than POST /api/links (same
+  as the third pass). No follow-up needed.
+- HEAD on resolve: still an assumption (HEAD behaves like GET), not a contract requirement.
+- A crash between the two statements of resolve can't be simulated without fault hooks (tbb-faults).
 
 ## Summary
 
-Tests added; production defects were discovered and must be passed to the `fixer` before task completion.
-The round 2 fixes (CR-4, CR-5, CR-6/TW-3) are tested and pass, including the gaps added in this pass
-(per-path preflight headers, full 405 method matrix, invalid_url still applied on POST /api/links,
-over-long slug 404 with CORS and boundary). TW-4 (Low: a wrong method with an over-long slug answers
-404 instead of 405) has 1 failing test that blocks `.taskcheck`.
+Tests added and all validation passed. The round 3 fix (CR-7 / TW-4) is tested: the TW-4 test passes,
+and this pass adds 405 cases on the other slug routes, the 16384/16385 boundary and a real-socket check
+of the parser-limit assumption. `npm test -w api` 290/290, `sh .taskcheck` passes, and coverage was
+measured fresh. One Low finding, TW-5 (FSTDEP022 deprecation warning for the top-level
+`maxParamLength`), is reported for the parent to decide. No failing test blocks completion.

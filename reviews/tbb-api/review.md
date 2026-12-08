@@ -4,74 +4,60 @@ Date: 2026-12-08
 
 Task: tbb-api - Short-links API, migrations and baseline seed
 
-Scope: third review, on the final code after the round 2 fixes. This covers the committed changes of the task,
-`git diff 3825c708..435a42d12e7989512736d2afd4a071faa87ff443` (merge-base with origin/main .. HEAD),
-with a focus on the round 2 fix commit 435a42d (`git diff fdd204b..435a42d -- api/src`: only
-`api/src/app.ts` changed). Only committed changes were reviewed. The working tree was clean when the
-tests ran.
+Scope: fourth (final) review, on the code after the round 3 fix. This covers the committed changes of the
+task, `git diff d33e1a6f..cc3cf9be9d9470768eed4bac06a144b64f7439fe` (merge-base with origin/main .. HEAD).
+The focus is the round 3 fix commit cc3cf9b (`git show cc3cf9b -- api/src`: only `api/src/app.ts`
+changed, `maxParamLength: 16384` plus comments). Only committed changes were reviewed. The working tree
+was clean when the tests ran.
 
 Requirements:
-- tasks/tbb-api.md acceptance criteria and the recorded assumptions (Notes section;
-  `python tasks.py assumptions`, read-only, tbb-api #1-#8)
+- tasks/tbb-api.md acceptance criteria and the recorded assumptions (Notes section)
 - docs/testbed-spec.md sections 2-4 (section 6 only where hooks are concerned)
 - SPEC.md, docs/ARCHITECTURE.md, AGENTS.md
-- previous review revisions, reviews/tbb-api/fixes.md ("Round 2"), reviews/tbb-api/tests.md
+- previous review revisions, reviews/tbb-api/fixes.md ("Round 3"), reviews/tbb-api/tests.md
 
 Git range:
 - Branch: main
-- HEAD: 435a42d12e7989512736d2afd4a071faa87ff443
-- Base/start: 3825c708 (merge-base with origin/main)
-- Commits reviewed: 6 (bb1f520, 5451852, 7eaafa2, 16e8a1a, fdd204b, 435a42d)
+- HEAD: cc3cf9be9d9470768eed4bac06a144b64f7439fe
+- Base/start: d33e1a6fbd33061521ab512897ea674865579b14 (merge-base with origin/main)
+- Commits reviewed: 8 (29ff310, ab2fc2d, 1b30310, 568034f, 396702b, 051f05e, 7caf735, cc3cf9b)
 
 Commands run:
-- `git log --oneline 3825c708..HEAD`, `git status --short` (clean), `git diff --stat 3825c708..HEAD`
-- `git diff fdd204b..435a42d -- api/src`. Read in full: `api/src/app.ts`, the relevant parts of
-  `api/test/api.test.ts` (TW-3 tests at lines 627-638, CR-5 405 table at lines 735-745, CR-4 OPTIONS
-  tests at lines 830-850)
-- Fastify 5.12.8 and find-my-way sources (read-only): `fastify.js` (`onMaxParamLength`,
-  `routeEventContext`, `kSupportedHTTPMethods` bodyless/bodywith), `lib/handle-request.js`
-  (body parsing per method, the QUERY content-type rule), `find-my-way/index.js` (`find`: the
-  `maxParamLength` check and the `_onMaxParamLength` fallback), `types/instance.d.ts`
-  (`supportedMethods: string[]`)
-- `python tasks.py assumptions` (read-only)
-- `npm test -w api` -> 7 files, 213 passed (213)
-- A runtime probe with `npx tsx` was not permitted in this session. CR-7 is therefore established
-  from the router source, not from a probe.
+- `git merge-base HEAD origin/main`, `git log --oneline d33e1a6f..HEAD`, `git status --short` (clean),
+  `git diff d33e1a6f..HEAD --stat`
+- `git show cc3cf9b -- api/src api/test`. Read in full: `api/src/app.ts`. Read the round 3 tests in
+  `api/test/api.test.ts` (lines 639-705, 850, 951-967) and `tasks/tbb-api.md`
+- Fastify 5.12.8 sources (read-only): `lib/route.js` `buildRouterOptions` (lines 696-718, `routerKeys`
+  includes `maxParamLength`), `lib/warnings.js` (FSTDEP022), `fastify.d.ts` (`FastifyRouterOptions`,
+  derived from find-my-way's config, which types `maxParamLength`)
+- `npm test -w api` -> 7 files, 285 passed (285). Output contains repeated
+  `[FSTDEP022] FastifyWarning: The router options for maxParamLength property access is deprecated`
 
-Summary: 0 P0, 0 P1, 0 P2, 1 P3 (new: CR-7). Earlier findings CR-1..CR-6 are resolved.
+Summary: 0 P0, 0 P1, 0 P2, 2 P3 (new: CR-8, CR-9). Earlier findings CR-1..CR-7 are resolved.
 
 ## Earlier findings: dispositions
 
 - [x] **CR-1 (P2) | Location header with invalid characters**: resolved in round 1 (`locationFor`,
-  `api/src/app.ts:63-65`). Unchanged by round 2.
-- [x] **CR-2 / TW-1 (P3) | 413 answered as invalid_url**: resolved in round 1. Round 2 narrowed the
-  `invalid_url` mapping further (see CR-4). 413 and invalid content-length still answer
-  `bad_request` with their status (test at line 640).
+  `api/src/app.ts:63-65`). Unchanged.
+- [x] **CR-2 / TW-1 (P3) | 413 answered as invalid_url**: resolved in round 1. Unchanged.
 - [x] **CR-3 (P3) | 405 lost to body parsing**: resolved in round 1. Unchanged.
-- [x] **TW-2 | frameworkErrors bypassed the contract error body**: resolved in round 1. Still holds,
-  and `applyCors` still runs first in `frameworkErrors` (`app.ts:94`).
-- [x] **CR-4 (P3) | OPTIONS with a body answered 400 invalid_url**: resolved. OPTIONS on every known path
-  is now answered in a route-level `onRequest` hook (`app.ts:166-179`), before
-  `handleRequest` parses the body (Fastify puts OPTIONS in `bodywith`). The response is unchanged: 204,
-  Allow, Allow-Methods, Allow-Headers and Max-Age, with CORS added by the global `onSend`. The body-shape
-  mapping to `invalid_url` is limited to `POST` + `routeOptions.url === "/api/links"`
-  (`app.ts:137-138`), so assumption #1 still holds exactly. Other routes fall through to assumption #2
-  (`bad_request` with the 4xx status). GET/HEAD/TRACE are `bodyless` in Fastify, so no GET route is
-  affected by this change. Tests at lines 830-846 cover malformed JSON and `application/xml` on
-  `/api/links`, and malformed JSON on `/r/x`.
-- [x] **CR-5 (P3) | TRACE / QUERY on a known path answered 404**: resolved. The 405 method list is
-  `app.supportedMethods` minus OPTIONS (`app.ts:151`). `supportedMethods` is public and typed in
-  Fastify 5 (`instance.d.ts:663`). Because the 405 is answered in `onRequest`, `QUERY` without a
-  Content-Type gets 405, not Fastify's `FST_ERR_ROUTE_MISSING_CONTENT_TYPE` 400. The Allow header is
-  still built from the route's own methods, so it does not list TRACE or QUERY. A test table at lines
-  735-745 covers TRACE on 3 paths and QUERY with and without a content type.
-- [x] **CR-6 / TW-3 (P3) | Slug over 100 characters answered 414**: resolved for the methods of each
-  route. `frameworkErrors` maps `FST_ERR_MAX_PARAM_LENGTH` to `404 not_found` in the contract
-  format, with CORS (`app.ts:95-99`). The 3 TW-3 tests (lines 631-638) pass. A residual edge case
-  is CR-7.
-- No regressions found against the acceptance criteria or sections 2-4. Endpoints, error codes,
-  paging, the reserved `seed-` slugs, unknown path 404, wrong method 405, CORS, the single-transaction
-  resolve, migrate and seed are unchanged by round 2. The full API suite passes (213/213).
+- [x] **TW-2 | frameworkErrors bypassed the contract error body**: resolved in round 1. Unchanged.
+  `applyCors` still runs first in `frameworkErrors` (`app.ts:99`).
+- [x] **CR-4 (P3) | OPTIONS with a body answered 400 invalid_url**: resolved in round 2. Unchanged.
+- [x] **CR-5 (P3) | TRACE / QUERY on a known path answered 404**: resolved in round 2. Unchanged.
+- [x] **CR-6 / TW-3 (P3) | Slug over 100 characters answered 414**: resolved in round 2. Still answers
+  404 not_found, now through the normal handlers (tests at lines 643-686).
+- [x] **CR-7 (P3) | Over-long slugs answered outside the router**: resolved. `maxParamLength: 16384`
+  (`app.ts:96`) routes every slug that can arrive over HTTP with Node's default header limit. So
+  `DELETE /r/<101 chars>` is 405 (test at line 850), `OPTIONS` on all three slug paths is the 204
+  preflight with CORS (tests at lines 951-967), GET is the handler's 404, and app hooks run for these
+  requests. The `FST_ERR_MAX_PARAM_LENGTH` fallback is kept and covered by an inject-only test with a
+  16385-character slug (line 692), which also checks CORS and that the query string is not echoed. Long
+  slugs reach the DB lookups as bound parameters (`getLink`, `linkStats`, `resolveAndRecordHit`) and
+  give 404 without recording a hit (test at line 681).
+- No regressions found against the acceptance criteria or sections 2-4. Endpoints, error codes, paging,
+  reserved `seed-` slugs, unknown path 404, wrong method 405, CORS, the single-transaction resolve,
+  migrate and seed are unchanged by round 3. The full API suite passes (285/285).
 
 ## P0 Critical
 
@@ -87,32 +73,40 @@ None.
 
 ## P3 Low
 
-- [ ] **CR-7 | Over-long slugs are answered outside the router: wrong method or OPTIONS gives 404, and app hooks are skipped**
-    - File: `api/src/app.ts:93-99` (the `FST_ERR_MAX_PARAM_LENGTH` branch in `frameworkErrors`)
-    - Category: Correctness
-    - Problem: find-my-way runs the `maxParamLength` check (default 100) inside the lookup for the
-      request's method tree (`find-my-way/index.js` `find`: `maxParamLengthExceeded` ->
-      `_onMaxParamLength`). Every method has a tree for `/r/:slug` and `/api/links/:slug[/stats]`,
-      because of the 405 routes and the OPTIONS route. So `PUT /r/<101 chars>` answers `404 not_found`
-      instead of `405 method_not_allowed`, and `OPTIONS /r/<101 chars>` answers 404 instead of the 204
-      preflight. In addition, `frameworkErrors` responses use Fastify's `routeEventContext`, which is
-      created in the Fastify constructor. Hooks that the app adds later do not run for them. Only the
-      explicit `applyCors` call covers CORS. A future `onResponse` or `onRequest` hook from
-      `tbb-signals` (request log line, `http_server_requests_total`, `shortlinks_redirects_total{result=not_found}`)
-      would not see these requests.
-    - Why it matters: this is a contract-irrelevant edge case for this task. No real client sends a
-      101-character slug. Section 2 still holds for every slug that can exist, and GET answers the
-      required 404. It matters mainly as a trap for `tbb-signals`/`tbb-faults`, which hook into this app.
-    - Suggested fix: raise `maxParamLength` (or `routerOptions.maxParamLength`) above any URL Node
-      accepts, for example to the default 16 KiB header limit. Over-long slugs then reach the normal
-      routes: 404 from the handlers, 405 and 204 from the method routes, and all hooks run. Keep the
-      `frameworkErrors` branch as a fallback. Alternatively, keep the current design and note in the
-      task (or for `tbb-signals`) that over-long slugs bypass app hooks.
+- [ ] **CR-8 | Top-level `maxParamLength` is deprecated in Fastify 5 and warns on every app start**
+    - File: `api/src/app.ts:96`
+    - Category: Quality
+    - Problem: Fastify 5.12.8 treats `maxParamLength` as a deprecated top-level router key
+      (`lib/route.js:700-705`, `routerKeys`). Every `buildApp()` call emits
+      `FSTDEP022 ... maxParamLength property access is deprecated. Please use "options.routerOptions"`
+      through `process.emitWarning`. The warning appears repeatedly in the `npm test -w api` output and
+      will appear on stderr at each production start. The warning says the option goes away in fastify 6.
+    - Why it matters: noisy stderr in the test run and in container logs. When Fastify is upgraded to
+      v6, the option would be ignored and the CR-7 behavior would silently go back to the default of 100.
+      The tests would catch that, but only on upgrade.
+    - Suggested fix: use `routerOptions: { maxParamLength: 16384 }` instead. It is typed
+      (`FastifyRouterOptions` derives from find-my-way's config, which has `maxParamLength`) and has the
+      same effect.
+
+- [ ] **CR-9 | Recorded assumption for over-long slugs now describes the old behavior**
+    - File: `tasks/tbb-api.md:35` (the 09:20 ASSUMPTION line)
+    - Category: Quality
+    - Problem: the assumption says "A slug path segment over 100 chars on any method answers 404
+      not_found via Fastify frameworkErrors (before route hooks), so e.g. PUT /r/<101 chars> is 404 not
+      405. Accepted (CR-7, P3)", and it tells tbb-signals that these requests bypass route hooks. After
+      round 3, such requests are routed normally: 405 for wrong methods, 204 for OPTIONS, and hooks run.
+      Only slugs over 16384 characters, which are reachable only via `app.inject` or a raised
+      `--max-http-header-size`, still use the fallback.
+    - Why it matters: humans review assumptions with `tasks.py assumptions`, and tbb-signals is
+      directed to handle a path that no longer applies to over-long slugs from HTTP clients.
+    - Suggested fix: the parent worker records a superseding assumption with `tasks.py assume`, for
+      example "Superseded: over-long slugs are routed (maxParamLength 16384); only `frameworkErrors`
+      answers (bad URL, slugs over 16384 via inject) bypass app hooks". Agents must not edit the
+      existing line by hand.
 
 ## Review conclusion
 
-No material issues found. The round 2 fixes for CR-4, CR-5 and CR-6/TW-3 are correct, tested and
-consistent with the recorded assumptions, and they introduce no regressions against the
-tbb-api acceptance criteria or docs/testbed-spec.md sections 2-4 (`npm test -w api`: 213/213). The
-only new finding, CR-7, is a P3 edge case. The parent worker can fix it or record it as an
-assumption or hand-off note; it does not block completion.
+No material issues found. The round 3 fix for CR-7 is correct and tested, and it causes no regressions
+against the tbb-api acceptance criteria or docs/testbed-spec.md sections 2-4 (`npm test -w api`:
+285/285). The two new findings are P3 and do not block completion: CR-8 is a one-line switch to
+`routerOptions`, and CR-9 is an assumption-record update for the parent worker.

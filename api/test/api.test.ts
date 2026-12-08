@@ -703,6 +703,55 @@ describe("error handling", () => {
     expect(message).not.toContain("fictitious-secret");
   });
 
+  // Fourth test pass (CR-7 boundary): a slug of exactly maxParamLength (16384) is still routed, so it
+  // gets the route's own unknown-slug message; one character more falls back to the framework mapping.
+  it("a slug of exactly maxParamLength (16384) is routed; 16385 uses the fallback", async () => {
+    const atLimit = await t.app.inject({ method: "GET", url: `/r/${"d".repeat(16384)}` });
+    expectError(atLimit, 404, "not_found");
+    expect(atLimit.json<{ message: string }>().message).toBe(`no link ${"d".repeat(16384)}`);
+    const wrongMethod = await t.app.inject({ method: "DELETE", url: `/r/${"d".repeat(16384)}` });
+    expectError(wrongMethod, 405, "method_not_allowed");
+    const over = await t.app.inject({ method: "GET", url: `/r/${"d".repeat(16385)}` });
+    expectError(over, 404, "not_found");
+    expect(over.json<{ message: string }>().message).toBe(`no route for GET /r/${"d".repeat(16385)}`);
+  });
+
+  // Fourth test pass: the maxParamLength comment relies on Node's HTTP parser. Over a real socket, a
+  // long (but parseable) slug is routed to the normal 404, and a request line over Node's default
+  // max header size (16384 bytes) is rejected by Node before Fastify routes it.
+  it("over real HTTP a 4000-character slug is 404 not_found and an over-size request line never reaches the router", async () => {
+    const { createConnection } = await import("node:net");
+    const app = buildApp({ config: t.config, pool: t.pool });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const address = app.server.address();
+      if (address === null || typeof address === "string") throw new Error("no port");
+      const raw = (path: string) =>
+        new Promise<string>((resolve, reject) => {
+          const socket = createConnection(address.port, "127.0.0.1");
+          let data = "";
+          socket.on("data", (chunk) => (data += chunk.toString()));
+          socket.on("end", () => resolve(data));
+          socket.on("close", () => resolve(data));
+          socket.on("error", reject);
+          socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+        });
+      const long = await raw(`/r/${"e".repeat(4000)}`);
+      expect(long.split("\r\n")[0]).toBe("HTTP/1.1 404 Not Found");
+      expect(long).toContain('"error":"not_found"');
+      expect(long).toContain(`no link ${"e".repeat(4000)}`);
+
+      const tooLong = await raw(`/r/${"e".repeat(16400)}`);
+      const status = tooLong.split("\r\n")[0];
+      // Node answers 431 (header overflow); in no case the router's 404 for an unknown slug.
+      expect(status).toMatch(/^HTTP\/1\.1 4\d\d /);
+      expect(status).not.toContain("404");
+      expect(tooLong).not.toContain("no route for");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("other framework errors are not turned into 404 by the over-long slug mapping", async () => {
     // Malformed percent-encoding in a slug: still the framework's 400, not 404.
     expectError(await t.app.inject({ method: "GET", url: "/r/%E0%A4%A" }), 400, "bad_request");
@@ -849,6 +898,17 @@ describe("unknown paths and wrong methods", () => {
   it("wrong method with an over-long (101-character) slug is 405, like any unknown slug", async () => {
     const res = await t.app.inject({ method: "DELETE", url: `/r/${"a".repeat(101)}` });
     expectError(res, 405, "method_not_allowed");
+  });
+
+  // Fourth test pass: TW-4 on the other two slug routes, with the route's exact Allow header.
+  it.each([
+    ["PUT", `/api/links/${"a".repeat(101)}`],
+    ["DELETE", `/api/links/${"a".repeat(101)}/stats`],
+    ["POST", `/r/${"a".repeat(101)}`],
+  ])("%s %s (over-long slug) is 405 with Allow GET, HEAD, OPTIONS", async (method, url) => {
+    const res = await t.app.inject({ method: method as "PUT", url });
+    expectError(res, 405, "method_not_allowed");
+    expect(res.headers.allow).toBe("GET, HEAD, OPTIONS");
   });
 
   it("wrong method on a known path is 405 even for a slug that does not exist", async () => {
