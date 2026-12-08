@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "task": "tbb-api",
+  "reviewed_revision": "b893e99bf9bb44e82b06af0600a76fdf4f97129c",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-api/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-api/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tbb-api/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "fixed", "note": "Location header with invalid characters broke resolve; encoded via new URL().href (round 1)"},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "413 body too large answered invalid_url; keeps status with bad_request (round 1)"},
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "fixed", "note": "same as CR-2 (round 1)"},
+    {"id": "CR-3", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "405 lost to body parsing (round 1)"},
+    {"id": "TW-2", "source": "test-writer", "severity": "Low", "disposition": "fixed", "note": "frameworkErrors bypassed the contract error body (round 1)"},
+    {"id": "CR-4", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "OPTIONS with a body answered 400 instead of 204 preflight (round 2)"},
+    {"id": "CR-5", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "TRACE/QUERY on a known path answered 404 instead of 405 (round 2)"},
+    {"id": "CR-6", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "slug over 100 chars answered 414 instead of 404 (round 2)"},
+    {"id": "TW-3", "source": "test-writer", "severity": "Low", "disposition": "fixed", "note": "same as CR-6 (round 2)"},
+    {"id": "CR-7", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "over-long slugs answered outside the router; maxParamLength 16384 (round 3)"},
+    {"id": "TW-4", "source": "test-writer", "severity": "Low", "disposition": "fixed", "note": "same as CR-7 (round 3)"},
+    {"id": "CR-8", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "deprecated top-level maxParamLength moved to routerOptions (round 4)"},
+    {"id": "TW-5", "source": "test-writer", "severity": "Low", "disposition": "fixed", "note": "same as CR-8 (round 4); covered by cli.test.ts serve warning test"},
+    {"id": "CR-9", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "stale over-long-slug assumption superseded by a new tasks.py assume record (parent worker)"}
+  ],
+  "validation": [
+    {"command": "npm test -w api", "result": "pass"},
+    {"command": "npm run typecheck -w api", "result": "pass"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}
