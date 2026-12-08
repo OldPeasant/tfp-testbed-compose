@@ -18,7 +18,8 @@ const dirs: string[] = [];
 
 // Records every call as one line of tab-separated arguments; `login` also records stdin.
 // FAKE_DOCKER_FAIL=<subcommand> makes that subcommand fail; `run` prints a fake Trivy report and
-// exits with FAKE_DOCKER_RUN_EXIT (default 0; Trivy's --exit-code status when it finds something).
+// exits with FAKE_DOCKER_RUN_EXIT (default 0; Trivy's --exit-code status when it finds something);
+// FAKE_DOCKER_RUN_EMPTY=1 makes `run` print nothing.
 // `manifest inspect <ref>` finds only the refs listed (space-separated) in FAKE_DOCKER_EXISTING.
 const FAKE_DOCKER = `#!/bin/sh
 sub="$1"
@@ -31,7 +32,10 @@ if [ "$sub" = manifest ]; then
   done
   echo "no such manifest: $2" >&2; exit 1
 fi
-if [ "$sub" = run ]; then printf '{"SchemaVersion":2,"Results":[]}'; exit "\${FAKE_DOCKER_RUN_EXIT:-0}"; fi
+if [ "$sub" = run ]; then
+  [ "\${FAKE_DOCKER_RUN_EMPTY:-}" = 1 ] || printf '{"SchemaVersion":2,"Results":[]}'
+  exit "\${FAKE_DOCKER_RUN_EXIT:-0}"
+fi
 exit 0
 `;
 
@@ -269,6 +273,34 @@ describe("scripts/ci/build.sh", () => {
     ]);
   });
 
+  it("PUSH=0 with the sha from git rev-parse HEAD builds a dirty working tree (nothing is published)", () => {
+    const sb = sandbox();
+    const head = gitRepo(sb, false); // dirty
+    const r = runScript(sb, "build.sh", { IMAGE_PREFIX: "ghcr.io/example-org/x", PUSH: "0" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sub(r, "build").map((b) => arg(b, "-t"))).toEqual([
+      `ghcr.io/example-org/x/api:${head.slice(0, 12)}`,
+      `ghcr.io/example-org/x/web:${head.slice(0, 12)}`,
+    ]);
+    expect(sub(r, "push")).toEqual([]);
+  });
+
+  it("an empty PUSH means the default (1): it pushes", () => {
+    const r = runScript(sandbox(), "build.sh", { COMMIT: SHA, IMAGE_PREFIX: "ghcr.io/example-org/x", PUSH: "" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sub(r, "push")).toHaveLength(2);
+  });
+
+  it("fails without COMMIT/GITHUB_SHA outside a git repository (nothing built)", () => {
+    const sb = sandbox();
+    const r = runScript(sb, "build.sh", {
+      IMAGE_PREFIX: "ghcr.io/example-org/x", PUSH: "0", GIT_CEILING_DIRECTORIES: dirname(sb.root),
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.calls).toEqual([]);
+    expect(r.stdout).not.toContain("build: ok");
+  });
+
   it.each(["COMMIT", "GITHUB_SHA"])("does not check the working tree when %s is set", (name) => {
     const sb = sandbox();
     gitRepo(sb, false); // dirty
@@ -379,6 +411,25 @@ describe("scripts/ci/scan.sh", () => {
     expect(r.stdout).not.toContain("scan: ok");
   });
 
+  it("fails (status 1) when Trivy exits 0 but writes no report, and leaves no file behind", () => {
+    const sb = sandbox();
+    const r = runScript(sb, "scan.sh", { FAKE_DOCKER_RUN_EMPTY: "1" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("Trivy wrote no report");
+    expect(existsSync(join(sb.root, "reports", "trivy-deps.json"))).toBe(false);
+    expect(existsSync(join(sb.root, "reports", "trivy-deps.json.tmp"))).toBe(false);
+    expect(r.stdout).not.toContain("scan: ok");
+  });
+
+  it("keeps Trivy's non-zero status when it exits without writing a report", () => {
+    const sb = sandbox();
+    const r = runScript(sb, "scan.sh", { FAKE_DOCKER_RUN_EMPTY: "1", FAKE_DOCKER_RUN_EXIT: "5" });
+    expect(r.status).toBe(5);
+    expect(r.stderr).toContain("Trivy wrote no report");
+    expect(r.stderr).toContain("status 5");
+    expect(existsSync(join(sb.root, "reports", "trivy-deps.json.tmp"))).toBe(false);
+  });
+
   it("fails when Trivy fails and does not leave a report behind", () => {
     const sb = sandbox();
     const r = runScript(sb, "scan.sh", { FAKE_DOCKER_FAIL: "run" });
@@ -413,6 +464,14 @@ describe(".github/workflows/ci.yml (thin)", () => {
     const build = workflow.slice(workflow.search(/^ {2}build:\s*$/m), workflow.search(/^ {2}scan:\s*$/m));
     expect(build).toMatch(/concurrency:\s*\n\s+group:\s*build-\$\{\{ github\.sha \}\}/);
     expect(build).toMatch(/cancel-in-progress:\s*false/);
+  });
+
+  it("build needs test, and only the build job may write packages", () => {
+    const build = workflow.slice(workflow.search(/^ {2}build:\s*$/m), workflow.search(/^ {2}scan:\s*$/m));
+    expect(build).toMatch(/^ {4}needs:\s*test\s*$/m);
+    expect(build).toMatch(/packages:\s*write/);
+    expect(workflow.match(/packages:\s*write/g)).toHaveLength(1);
+    expect(workflow).toMatch(/^permissions:\s*\n {2}contents:\s*read\s*$/m);
   });
 
   it("uses Node from .nvmrc, the same as the check", () => {

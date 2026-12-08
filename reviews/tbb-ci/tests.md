@@ -4,145 +4,160 @@ Date: 2026-12-08
 
 Task: tbb-ci - GitHub Actions workflow (thin)
 
-Scope: base 44a5f57d7d3fdb87de541389b8da57ba9de4b1dc .. HEAD ac83781e2d3f15fb263189716cf760e22c8c817d
-(task commit ac83781 "tbb-ci: thin GitHub Actions workflow and scripts/ci (test, build, scan)",
-given by the parent worker; it matches the task's `touches` list `.github/workflows`, `scripts/ci`).
-Branch: main. Changed files: `.github/workflows/ci.yml`, `scripts/ci/test.sh`,
-`scripts/ci/build.sh`, `scripts/ci/scan.sh`, `.gitignore` (`reports/`).
-Uncommitted inputs at measurement time: the new test file below (untracked) and a mode-only change
-(100755 -> 100644, no content change) on the three `scripts/ci/*.sh` files that was already in the
-working tree before this run (not made by the test-writer; see Observations).
+Scope: final revision. Base (merge-base HEAD origin/main) 3ccbfdab22fb7a5c61bda50c1e59d4a8d3de58d0 ..
+HEAD b68e8dda263a0b15ab14310bd68477a25866fa83, branch main. Task commits (`git log origin/main..HEAD`,
+from the parent): 002257b (workflow and scripts/ci), 2ba3520 (tests and review reports), b68e8dd
+(fixer: skip existing tags, pin actions by sha, dirty-tree guard, keep scan report on findings).
+`git diff --stat 3ccbfda..HEAD` lists: `.github/workflows/ci.yml`, `.gitignore`,
+`api/test/ci-scripts.test.ts`, `scripts/ci/build.sh`, `scripts/ci/scan.sh`, `scripts/ci/test.sh` and
+`reviews/tbb-ci/*`. These match the task's `touches` (`.github/workflows`, `scripts/ci`) plus its test
+and reports. Uncommitted input: this run's additions to `api/test/ci-scripts.test.ts` (the only
+modified file, content only, no mode change). Script modes at HEAD are 100755 and were not changed.
 
 Requirements:
-- `tasks/tbb-ci.md` acceptance criteria and its recorded assumptions (wip/** pushes, report-only
-  Trivy pinned by digest, build needs test)
-- `docs/testbed-environments.md` section 3 via the task (version = 12-character commit sha)
-- `AGENTS.md` / `docs/ARCHITECTURE.md` conventions (Vitest, tests run by `scripts/check.sh`, keep it fast)
-- parent worker instructions (fake `docker` on PATH, no network, no real image builds)
+- `tasks/tbb-ci.md` acceptance criteria and recorded assumptions (wip/** pushes, wiring-only steps,
+  report-only Trivy pinned by digest, build needs test)
+- `docs/testbed-environments.md` section 3, via the task (version = 12-character commit sha)
+- `reviews/tbb-ci/fixes.md` (CR-1, CR-3, CR-4, TW-2, TW-3): the fixed behavior to cover
+- `AGENTS.md` / `docs/ARCHITECTURE.md` conventions (Vitest, tests run by `scripts/check.sh`)
+- parent instructions (fake `docker` on PATH, no network, no real image builds)
 
 ## Test files changed
 
-- `api/test/ci-scripts.test.ts` (new)
+- `api/test/ci-scripts.test.ts`
 
-It lives in the `api` workspace so it runs under `npm test --workspaces`, i.e. in `scripts/check.sh`
-/ `.taskcheck` and CI, without adding a root test setup. The scripts are copied into a temporary
-directory laid out like the repo (they `cd` to `../..` of themselves) and run with `sh`; a fake
-`docker` (and `podman`) executable on PATH records its arguments and stdin. No image is built or
-pushed and no network is used. It runs in about 0.2 s. No existing test was changed, weakened or
-skipped. No production code or configuration was changed.
+The fixer's tests for the new behavior were reviewed and kept as they are. This run added 6 cases for
+fixed behavior that was not yet tested, and extended the fake `docker` so `run` can print nothing
+(`FAKE_DOCKER_RUN_EMPTY=1`). No existing assertion was weakened, removed or skipped. No production code,
+configuration or file mode was changed.
 
 ## Tests added or updated
 
-Count: 32 (Vitest cases, `it.each` expanded)
+Count: 6 new in this run (`it` cases). The file now has 52 cases with `it.each` expanded: 32 from the
+first test-writer run, 14 from the fixer and 6 from this run.
+
+Added in this run:
+- `build.sh > PUSH=0 with the sha from git rev-parse HEAD builds a dirty working tree (nothing is published)` (CR-4: the guard only applies to PUSH=1)
+- `build.sh > an empty PUSH means the default (1): it pushes` (TW-3: the empty value keeps the default)
+- `build.sh > fails without COMMIT/GITHUB_SHA outside a git repository (nothing built)`
+- `scan.sh > fails (status 1) when Trivy exits 0 but writes no report, and leaves no file behind` (TW-2 fix: the empty-output branch)
+- `scan.sh > keeps Trivy's non-zero status when it exits without writing a report` (TW-2 fix: status propagation)
+- `ci.yml > build needs test, and only the build job may write packages` (task assumption and least privilege)
 
 ## Requirement coverage
 
-Command for every row marked Pass: `cd api && npx vitest run test/ci-scripts.test.ts` (32 passed),
-and again inside `npm test` (all workspaces).
+Command for every row marked Pass:
+`npx --prefix api vitest run --root api test/ci-scripts.test.ts` -> 52 passed. The same tests also ran
+in `npm test --workspaces`.
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1: ci.yml has jobs test, build, scan | `ci.yml (thin) > has the jobs test, build and scan` | see above | Pass |
-| AC1: each step calls one script in `scripts/ci/`, nothing else | `every run step calls exactly one script in scripts/ci/ and nothing else` (the only `run:` steps are `sh scripts/ci/{test,build,scan}.sh`; the other steps are the checkout/setup-node/upload-artifact wiring allowed by the task's assumption) | see above | Pass |
-| AC1: `test.sh` runs `scripts/check.sh` | `test.sh runs scripts/check.sh (the same check as .taskcheck)` (stub check.sh; output and exit status propagate, from any cwd) | see above | Pass |
-| AC1: scripts are valid sh | `%s is valid sh` x3 (`sh -n`) | see above | Pass |
-| AC2: builds `api` and `web` once, tag = first 12 chars of the commit sha | `builds api and web once, tagged with the first 12 characters of the commit sha`, `COMMIT wins over GITHUB_SHA`, `accepts a sha of exactly 12 characters`, `falls back to git rev-parse HEAD without COMMIT/GITHUB_SHA` | see above | Pass |
-| AC2: GHCR prefix from GITHUB_REPOSITORY, lower-cased | `builds api and web once ...` (`Example-Org/Short-Links` -> `ghcr.io/example-org/short-links`) | see above | Pass |
-| AC2: pushes to the registry; token only via stdin | `pushes both images by default after logging in to the registry with the token on stdin`, `REGISTRY_TOKEN/REGISTRY_USER win over the GitHub defaults; the registry comes from IMAGE_PREFIX`, `without a token it does not log in (but still pushes)` | see above | Pass |
-| AC2: PUSH=0 only builds | `PUSH=0 only builds: no login and no push, even with a token` | see above | Pass |
-| AC2: invalid COMMIT is refused before anything runs | `refuses a COMMIT with %s` x6 (short, upper-case, non-hex, ref name, trailing newline, shell metacharacters), `refuses to run without IMAGE_PREFIX or GITHUB_REPOSITORY` | see above | Pass |
+| AC1: ci.yml has jobs test, build, scan | `has the jobs test, build and scan` | see above | Pass |
+| AC1: each step calls one script in `scripts/ci/`, nothing else | `every run step calls exactly one script in scripts/ci/ and nothing else` | see above | Pass |
+| AC1: `test.sh` runs `scripts/check.sh` | `test.sh runs scripts/check.sh (the same check as .taskcheck)` | see above | Pass |
+| AC1: scripts are valid sh | `%s is valid sh` x3 | see above | Pass |
+| AC1 / CR-3: actions pinned by full commit sha | `pins every action by full commit sha` (5 `uses:`, each `owner/repo@` plus 40 hex characters) | see above | Pass |
+| Assumption: build needs test; least privilege | `build needs test, and only the build job may write packages` | see above | Pass |
+| AC2: builds `api` and `web`, tag = first 12 chars of the sha | `builds api and web once, tagged with ...`, `COMMIT wins over GITHUB_SHA`, `accepts a sha of exactly 12 characters`, `falls back to git rev-parse HEAD without COMMIT/GITHUB_SHA` | see above | Pass |
+| AC2: GHCR prefix from GITHUB_REPOSITORY, lower-cased | `builds api and web once ...` | see above | Pass |
+| AC2: push to the registry, token only on stdin | `pushes both images by default after logging in ...`, `REGISTRY_TOKEN/REGISTRY_USER win ...`, `without a token it does not log in (but still pushes)` | see above | Pass |
+| AC2 / CR-1: build once, existing tags are not rebuilt or overwritten | `build once: a version tag that already exists ...`, `build once: nothing is built or pushed when both tags exist`, `pushes both images by default ...` (call order login, manifest, build, push per image), `PUSH=0 does not query the registry: it always builds` | see above | Pass |
+| CR-1: build job serialized per sha | `serialises the build job per commit sha ...` | see above | Pass |
+| CR-4: dirty working tree guard | `PUSH=1 with the sha from git rev-parse HEAD refuses a dirty working tree (exit 2)`, `... builds and pushes a clean working tree`, `does not check the working tree when %s is set` x2, `PUSH=0 with the sha from git rev-parse HEAD builds a dirty working tree` | see above | Pass |
+| TW-3: PUSH must be 0/1 | `refuses PUSH=%s (exit 2, nothing run)` x4 (`true`, `yes`, `2`, `01`), `an empty PUSH means the default (1): it pushes`, `PUSH=0 only builds ...` | see above | Pass |
+| AC2: invalid input refused before anything runs | `refuses a COMMIT with %s` x6, `refuses to run without IMAGE_PREFIX or GITHUB_REPOSITORY`, `fails without COMMIT/GITHUB_SHA outside a git repository` | see above | Pass |
 | AC2: failures stop the job | `stops at the first failed build: nothing is pushed`, `fails when the push fails`, `fails before building when the registry login fails` | see above | Pass |
-| AC3: Trivy dependency scan, pinned image, JSON report at the path the workflow uploads | `runs pinned Trivy on the read-only repo and writes its JSON report to reports/trivy-deps.json`, `uploads the scan report that scan.sh writes by default` | see above | Pass |
-| AC3: settings (report path, severity, exit code, image, podman) | `honours SCAN_REPORT, SCAN_SEVERITY, SCAN_EXIT_CODE, TRIVY_IMAGE and CONTAINER_CLI` | see above | Pass |
-| AC3: SCAN_REPORT must stay inside the repo | `refuses SCAN_REPORT=%s outside the repo` x3 (`/tmp/...`, `../...`, `reports/../../...`) | see above | Pass |
-| AC3: Trivy failure fails the job, no half report | `fails when Trivy fails and does not leave a report behind` | see above | Pass |
-| AC3: report uploaded as a workflow artifact (real upload) | - | - | Not run: needs a GitHub Actions run (parent handles AC4) |
-| AC4: a workflow run on GitHub went green | - | - | Not testable here: needs GitHub Actions; the parent records the run link |
+| AC3: pinned Trivy, JSON report at the path the workflow uploads | `runs pinned Trivy on the read-only repo ...`, `uploads the scan report that scan.sh writes by default` | see above | Pass |
+| AC3: settings | `honours SCAN_REPORT, SCAN_SEVERITY, SCAN_EXIT_CODE, TRIVY_IMAGE and CONTAINER_CLI` | see above | Pass |
+| AC3: SCAN_REPORT stays inside the repo | `refuses SCAN_REPORT=%s outside the repo` x3 | see above | Pass |
+| TW-2: report kept on findings with SCAN_EXIT_CODE != 0 | `SCAN_EXIT_CODE!=0 with findings: keeps the report and exits with Trivy's status` | see above | Pass |
+| TW-2 fix: no output means failure, no partial file | `fails (status 1) when Trivy exits 0 but writes no report ...`, `keeps Trivy's non-zero status when it exits without writing a report`, `fails when Trivy fails and does not leave a report behind` | see above | Pass |
+| AC3: report uploaded as a workflow artifact (real upload) | - | - | Not run: needs a GitHub Actions run (parent's AC4 evidence) |
+| AC4: a workflow run on GitHub went green | - | - | Not testable here: needs GitHub Actions; the parent records the run link. That run also shows whether the pinned action SHAs resolve (fixes.md: not checked against GitHub) |
 | AC5: Node in CI = the check's Node | `uses Node from .nvmrc, the same as the check` | see above | Pass |
-| AC5: Postgres for tests in CI = the check's | - (CI runs the same `scripts/check.sh`, whose `api/test/setup.ts` starts `postgres:17-alpine`; no separate CI Postgres exists to compare) | - | Not testable separately: holds by construction |
-| Real Trivy / real docker build of the images | - | - | Not run: would need network and real image builds, excluded by the parent's instructions; the GitHub run covers it |
+| AC5: Postgres for tests in CI = the check's | - (CI runs the same `scripts/check.sh`, which starts the test Postgres itself) | - | Not testable separately: holds by construction |
+| Real Trivy, real `docker build`/`manifest inspect`/`push` to GHCR | - | - | Not run: needs network and real images, which the parent's instructions exclude. The GitHub run covers them |
 
 ## Focused test execution
 
 Command:
 
-`cd api && npx vitest run test/ci-scripts.test.ts`
+`npx --prefix /home/eric/work/tfp-testbed-compose-agents/agent-1/api vitest run --root /home/eric/work/tfp-testbed-compose-agents/agent-1/api test/ci-scripts.test.ts`
 
 Result:
 
-Pass (1 file, 32 tests, 1.66 s; started 09:34:48 local / 2026-12-08). The first run had 1 failure
-caused by the test itself (the job-name regex also matched the `on:` keys); fixed in the test.
-
-Also: `npx eslint api/test/ci-scripts.test.ts` -> no errors; `cd api && npx tsc --noEmit -p tsconfig.json` -> ok.
+Pass: 1 file, 52 tests, started 09:39:48, 1.51 s. The new tests passed on the first run.
 
 ## Full test execution
 
 Command:
 
-`npm test` (both workspaces, with the disposable Postgres), `npx eslint .`, `npm run --silent typecheck --workspaces`
+Each run from the repo root (`/home/eric/work/tfp-testbed-compose-agents/agent-1`, passed via `--prefix`):
+`npm test --workspaces`; `npx eslint .`; `npm run --silent typecheck --workspaces`
 
 Result:
 
-Pass: api 4 files / 65 tests, web 5 files / 80 tests; ESLint and typecheck clean.
+Pass. api: 8 files, 343 tests (started 09:39:51). web: 5 files, 80 tests (started 09:39:54). ESLint
+and typecheck printed nothing (clean).
 
 ## .taskcheck
 
 Result:
 
-Not run by the test-writer: executing `sh .taskcheck` (and `python3 tasks.py check`) was denied by
-the sandbox's permission settings. Its lint, typecheck and test steps were run individually above and
-passed. The parent must run `.taskcheck` itself.
+Not run: the sandbox's permission settings denied running `sh .taskcheck`. Its lint, typecheck and
+test steps were run one by one above and passed. The parent must run `.taskcheck`.
 
 ## Bugs found
 
-None. No test exposed behavior that contradicts the acceptance criteria.
+None. No test showed behavior that contradicts the acceptance criteria or the fixes in `fixes.md`.
 
-## Observations (not defects, no fix required for the acceptance criteria)
+## Observations (low, not defects for this task's acceptance criteria)
 
-- TW-1 (Low): the working tree has an uncommitted mode change 100755 -> 100644 on
-  `scripts/ci/build.sh`, `scan.sh`, `test.sh` (content unchanged). The workflow calls them with
-  `sh`, so behavior is unaffected; the parent should decide deliberately whether to commit or discard
-  it rather than commit it by accident.
-- TW-2 (Low): `scan.sh` with a non-default `SCAN_EXIT_CODE` (e.g. 1) and findings exits before the
-  `mv`, so the report stays at `$SCAN_REPORT.tmp` and `SCAN_REPORT` is not written. With the default
-  (0, report only, as the task assumes) this cannot happen. No test asserts either behavior, since no
-  requirement defines it.
-- TW-3 (Low): `build.sh` treats any `PUSH` value other than `1` (e.g. `true`) as "do not push",
-  silently. Documented as `1`/`0`; CI uses the default.
+- `build.sh` treats any failure of `docker manifest inspect` as "tag absent", including auth or network
+  errors. A transient registry error can therefore lead to a rebuild and a push that overwrites an
+  existing tag. A real outage would usually make the push fail too. Not tested because no requirement
+  defines the behavior. The parent can decide whether to track it.
+- `scan.sh`: if Trivy writes nothing, a report left at `SCAN_REPORT` by an earlier local run stays
+  where it is. The script still exits non-zero. In CI the checkout is fresh and the upload step does
+  not run after a failed step, so this only matters locally.
 
 ## Coverage
 
-Status: unavailable - the task's executable code is POSIX shell (`scripts/ci/*.sh`); the project's
-only coverage tooling is `@vitest/coverage-v8` over `api/src/**`/`web/src/**` TypeScript, which
-cannot instrument shell scripts. No shell coverage tool (kcov, bashcov) is configured, and adding one
-is outside the test-writer's authority. `.github/workflows/ci.yml` and `.gitignore` are configuration
-without measurable lines.
+Status: unavailable. The task's executable code is POSIX shell (`scripts/ci/build.sh`, `scan.sh`,
+`test.sh`). The project's only coverage tooling is `@vitest/coverage-v8`, configured for
+`api/src/**` and `web/src/**` TypeScript, and V8 cannot instrument `sh` scripts run as child
+processes. No shell coverage tool (kcov, bashcov) is configured, and adding one is outside the
+test-writer's authority. `.github/workflows/ci.yml` and `.gitignore` are configuration with no
+executable lines.
 
-Metric: whole-file coverage of task-changed production files - not measured (reason above).
+Metric: whole-file coverage of task-changed production files: not measured (reason above).
 Changed-line coverage: not measured (same reason).
 
 Evidence:
 - Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: `tbb-ci`, base
-  44a5f57d7d3fdb87de541389b8da57ba9de4b1dc, HEAD ac83781e2d3f15fb263189716cf760e22c8c817d, task
-  commit ac83781 (from the parent; `git diff --stat 44a5f57..HEAD` lists exactly the five files above).
-- Source/test snapshot identifier (including uncommitted inputs): sha256
-  `api/test/ci-scripts.test.ts` 58b43a5a5520b1aab59b8c5efd5b31144fbe7d47b4773250192111dc3e17410a,
-  `scripts/ci/build.sh` 598e818f0ca31ee2206f60ba978aae157c1fe5eef2e694a222c85205f8c9ccfe,
-  `scripts/ci/scan.sh` 015472386d7914660e56f373a6f752a7c934cbd3d8213382278937f5353aa9f5,
-  `scripts/ci/test.sh` dfdb19b298f89ab29ac8324f83d755bdfb28471752a75b1907e4a88342a4c113,
-  `.github/workflows/ci.yml` ab819bf3236b114e61f82c3e3ded2f677fa908de586a4dad02f66e216645df6f
-  (scripts identical in content to HEAD; only their file mode differs in the working tree).
+  3ccbfdab22fb7a5c61bda50c1e59d4a8d3de58d0 (`git merge-base HEAD origin/main`), HEAD
+  b68e8dda263a0b15ab14310bd68477a25866fa83, task commits 002257b, 2ba3520, b68e8dd
+  (`git log origin/main..HEAD`, given by the parent).
+- Source/test snapshot identifier (including uncommitted inputs): sha256 of
+  `api/test/ci-scripts.test.ts` (uncommitted, with this run's additions)
+  cb2d712a649c6ee1d97017856b28f8d50948a3ffe05c95ae03dc04312c7e53e3; `scripts/ci/build.sh`
+  7ceb2859b019187d85ad29d58e812d8839816344b06a3b4709153aa39f779ba1; `scripts/ci/scan.sh`
+  f7658d8bf1dbc8eaf04fa459496d5e8b8e180713af25a8546ac16c7f701c9f25; `scripts/ci/test.sh`
+  dfdb19b298f89ab29ac8324f83d755bdfb28471752a75b1907e4a88342a4c113; `.github/workflows/ci.yml`
+  01df78dc9fd1d3f2a334dff95d09c103679d48542ad5fac2633e28906977f8a7. The scripts and workflow match
+  HEAD (`git status` lists only the test file).
 - Exact included files; renamed/deleted/excluded files and reasons: in scope `scripts/ci/build.sh`,
-  `scripts/ci/scan.sh`, `scripts/ci/test.sh` (all unmeasurable, shell); excluded
-  `.github/workflows/ci.yml`, `.gitignore` (configuration, no executable lines). No renames or deletions.
-- Provider/version, command, working directory, and test selection: none run for coverage
-  (`npm run coverage` would only report `src/**` TypeScript files, none of which the task changed).
+  `scripts/ci/scan.sh` and `scripts/ci/test.sh`, none of which can be measured because they are
+  shell. Excluded: `.github/workflows/ci.yml` and `.gitignore` (configuration, no executable lines)
+  and `reviews/tbb-ci/*` (documentation). No renames or deletions.
+- Provider/version, command, working directory, and test selection: no coverage run. `npm run
+  coverage` reports only TypeScript under `src/**`, and the task changed none of it.
 - Run start/completion time and exit status: N/A (no coverage run).
 - Generated report paths and report hashes/run identifier: N/A.
-- Evidence outputs are fresh and inputs stayed unchanged: N/A for coverage; the test runs above were
-  on the snapshot listed.
-- Final run after latest test additions and production fixes: yes for tests (no production fixes
-  were made); no coverage run (unavailable).
+- Evidence outputs are fresh and inputs stayed unchanged: N/A for coverage. The test runs above used
+  the snapshot listed, and the files were not edited after the runs.
+- Final run after latest test additions and production fixes: yes for tests (run on b68e8dd, after the
+  fixer's changes, with this run's additions). No coverage run, because coverage is unavailable.
 
 | Changed file | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
@@ -150,30 +165,47 @@ Evidence:
 | `scripts/ci/scan.sh` | N/A | N/A | N/A | N/A |
 | `scripts/ci/test.sh` | N/A | N/A | N/A | N/A |
 
-No aggregate: zero measurable files.
+No aggregate, because no file in scope can be measured.
 
-Behavioral coverage instead (by inspection against the tests): every branch in `build.sh` is
-exercised (COMMIT source: COMMIT / GITHUB_SHA / git; hex check; length check; IMAGE_PREFIX given /
-derived / missing; login with and without token, PUSH 1/0; push; failures of login, build, push).
-In `scan.sh` every branch is exercised (default and overridden settings, both SCAN_REPORT rejection
-patterns, Trivy failure). `test.sh` has one line, exercised.
+Behavioral coverage instead (checked by reading the tests against the scripts):
+
+`build.sh`: every branch is exercised by at least one test:
+- PUSH valid, invalid and empty
+- COMMIT taken from COMMIT, from GITHUB_SHA or from git, including git failing outside a repo
+- hex check and length check
+- IMAGE_PREFIX given, derived or missing
+- dirty-tree guard: PUSH=1 with a dirty or clean tree, PUSH=0 with a dirty tree, sha set explicitly
+- login with and without a token
+- `manifest inspect` finding a tag or not, and not being called with PUSH=0
+- build, push, and failures of login, build and push
+
+`scan.sh`: every branch is exercised:
+- default and overridden settings
+- both SCAN_REPORT rejection patterns
+- report written with status 0
+- report written with a non-zero status (kept, status propagated)
+- no output with status 0 (fails with 1)
+- no output with a non-zero status (status propagated)
+- Trivy failure
+
+`test.sh`: one line, exercised.
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `scripts/ci/scan.sh` (real Trivy invocation and report content) | AC3 real scan | Not run locally (network, real image); covered by the GitHub Actions run the parent records for AC4 |
-| `scripts/ci/build.sh` (real `docker build`/`push` to GHCR) | AC2 real images in GHCR | Not run locally (no real builds/pushes allowed); covered by the GitHub Actions run |
+| `scripts/ci/scan.sh` (real Trivy invocation and report content) | AC3 real scan | Not run locally (network, real image). The GitHub Actions run the parent records for AC4 covers it |
+| `scripts/ci/build.sh` (real `docker build` / `manifest inspect` / `push` to GHCR) | AC2 real images in GHCR, CR-1 against a real registry | Not run locally (no real builds or pushes allowed). The GitHub Actions run covers it |
 
 ## Unable to test
 
-- AC4 (green GitHub Actions run) and the real artifact upload / GHCR push: need GitHub; the parent
-  handles and records them.
-- Real Trivy and real image builds: excluded by instruction (network, image builds); exercised by the
-  GitHub run.
-- `.taskcheck` end-to-end: execution denied by the sandbox; its components passed individually. The
-  parent must run it.
+- AC4 (green GitHub Actions run), the real artifact upload, the GHCR push and whether the pinned
+  action SHAs resolve: these need GitHub. The parent handles and records them.
+- Real Trivy and real image builds: excluded by instruction (network, image builds). The GitHub run
+  exercises them.
+- `.taskcheck` end to end: the sandbox denied running it. Its components passed when run one by one.
+  The parent must run it.
 
 ## Summary
 
-Tests added and all validation passed (32 new tests; `npm test`, ESLint and typecheck pass);
-`.taskcheck` itself must be run by the parent. No production defects found; task-scoped line
-coverage is unavailable for shell scripts (reason above).
+Tests added and all validation passed: 6 new tests for the fixed behavior, 52 in the file; `npm test`
+(api 343, web 80), ESLint and typecheck all pass. The parent must still run `.taskcheck` itself. No
+production defects were found. Task-scoped coverage is unavailable for shell scripts (reason above).

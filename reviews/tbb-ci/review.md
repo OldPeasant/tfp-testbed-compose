@@ -4,31 +4,26 @@ Date: 2026-12-08
 
 Task: tbb-ci GitHub Actions workflow (thin)
 
-Scope: committed changes 44a5f57d7d3fdb87de541389b8da57ba9de4b1dc..ac83781e2d3f15fb263189716cf760e22c8c817d (`.github/workflows/ci.yml`, `scripts/ci/test.sh`, `scripts/ci/build.sh`, `scripts/ci/scan.sh`, `.gitignore`)
+Scope: final revision, committed changes `git merge-base HEAD origin/main`..HEAD = 3ccbfdab22fb7a5c61bda50c1e59d4a8d3de58d0..b68e8dda263a0b15ab14310bd68477a25866fa83 (`.github/workflows/ci.yml`, `scripts/ci/test.sh`, `scripts/ci/build.sh`, `scripts/ci/scan.sh`, `.gitignore`, `api/test/ci-scripts.test.ts`). Re-review after the fixes for CR-1..CR-4 (previous revision) and TW-2/TW-3.
 
 Requirements:
-- `tasks/tbb-ci.md` acceptance criteria and the 4 recorded assumptions
-- `SPEC.md` (CI is thin and calls `scripts/` only)
-- `docs/testbed-environments.md` section 3 (version = first 12 hex characters of the commit sha, build once)
-- `AGENTS.md` "Project notes" (no logic in workflow files; logic goes in `scripts/` where it is tested)
-- `docs/ARCHITECTURE.md`, `scripts/check.sh`, `api/test/setup.ts` (Postgres image), `.nvmrc`, `api/Dockerfile`, `web/Dockerfile`, `.dockerignore`
+- `tasks/tbb-ci.md` acceptance criteria and its 4 recorded assumptions
+- `docs/testbed-environments.md` section 3 (version = first 12 hex characters of the commit sha; build once, never from a dirty tree), via the task and the previous review
+- `AGENTS.md` "Project notes" (no logic in workflow files; logic in `scripts/`, where it is tested)
 - `docs/QUALITY.md` (report format)
+- Previous report (CR-1..CR-4), `reviews/tbb-ci/fixes.md`, `reviews/tbb-ci/tests.md`
+- Parent instructions: pinned action SHAs checked by the parent with `git ls-remote --tags` (checkout fbc6f399... = v5.1.0, setup-node a0853c24... = v5.0.0, upload-artifact 330a01c4... = v5.0.0); green Actions run 48021085196 for the pre-fix commit
 
 Git range:
 - Branch: main
-- HEAD: ac83781e2d3f15fb263189716cf760e22c8c817d
-- Base/start: 44a5f57d7d3fdb87de541389b8da57ba9de4b1dc
-- Commits reviewed: 1 (ac83781 "tbb-ci: thin GitHub Actions workflow and scripts/ci (test, build, scan)")
-- Uncommitted changes: yes, mode-only changes (100755 -> 100644) on `scripts/ci/{build,scan,test}.sh`; not reviewed as code (see Notes)
+- HEAD: b68e8dda263a0b15ab14310bd68477a25866fa83
+- Base/start: 3ccbfdab22fb7a5c61bda50c1e59d4a8d3de58d0 (`origin/main`, read from `.git/refs/remotes/origin/main`)
+- Commits reviewed: 3 (002257b workflow and scripts; 2ba3520 tests and review reports; b68e8dd fixes: skip existing tags, pin actions by sha, guard dirty local pushes, keep scan report on findings)
+- Uncommitted changes: none per the session's git status snapshot (clean)
 
-Commands run (read-only):
-- `git log --oneline 44a5f57..HEAD`, `git diff 44a5f57..HEAD`, `git diff`, `git status --short` -> one commit, 5 files, 146 insertions; uncommitted mode changes only
-- `python tasks.py verify tbb-ci` -> all 5 criteria still unverified
-- `git branch -a` -> no `origin/wip/tbb-ci` yet
-- `gh run list -R <origin repo> -L 5` -> no workflow runs listed
-- shellcheck / actionlint / `dash -n` could not be run (tool permission denied); POSIX portability checked by reading
+Method: Bash was not available to this reviewer (permission denied), so git commands, shellcheck, the test suite and network lookups could not be run. The final files were read in full with the Read tool; refs were read from `.git/`; the commit list is from the session's git log snapshot. The pinned action SHAs and the GitHub run were not independently re-checked; the parent's `git ls-remote` evidence is relied on for the SHA-to-tag mapping.
 
-Summary: 0 P0, 0 P1, 2 P2, 2 P3
+Summary: 0 P0, 0 P1, 1 P2, 2 P3
 
 ## P0 Critical
 
@@ -40,50 +35,45 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | The same commit is built and pushed more than once, overwriting the version tag**
-    - File: `.github/workflows/ci.yml:4-7`, `scripts/ci/build.sh:39-49`
-    - Category: Correctness
-    - Problem: The workflow runs on push to `main` and `wip/**` and on `workflow_dispatch`. `build.sh` always runs `docker build` and `docker push` for `<prefix>/{api,web}:<12-char sha>` and never checks whether that tag already exists. When `tasks.py done` pushes a commit to main that was already pushed to `wip/<id>` (fast-forward, same sha), when a run is re-run, or when the workflow is dispatched by hand, a second image is built for the same version and pushed over the existing tag. The `concurrency` group is per ref (`ci-${{ github.ref }}`), so the `wip/<id>` and `main` runs for one sha can even build in parallel. Docker builds are not byte-reproducible (layer timestamps, `npm ci` resolution of the base image `node:24-alpine`, `nginx-unprivileged:1-alpine` floating tags), so the tag gets a new digest.
-    - Why it matters: `docs/testbed-environments.md` section 3 requires "Build once: one image per version, the same image for DEV, QA and PROD", and the task goal says "built once into images". A version tag that changes digest after DEV has been deployed means QA/PROD can run a different image than the one that was verified under the same version.
-    - Suggested fix: In `build.sh`, before building each image, skip build and push when the tag already exists in the registry (e.g. `docker manifest inspect "$ref" >/dev/null 2>&1` / `docker buildx imagetools inspect`) and log that it was reused. Optionally widen the concurrency group to the sha (`ci-${{ github.sha }}`) so two refs with the same commit do not race.
-
-- [ ] **CR-2 | Contract-relevant logic in `build.sh` / `scan.sh` has no tests**
-    - File: `scripts/ci/build.sh:14-31`, `scripts/ci/scan.sh:22-24`
+- [ ] **CR-1 | The final workflow and build path have not run on GitHub; the green run is of the pre-fix code**
+    - File: `.github/workflows/ci.yml:20-47`, `scripts/ci/build.sh:51-70`
     - Category: Tests
-    - Problem: `build.sh` derives the image version (hex validation, length >= 12, `cut -c1-12`), lowercases `GITHUB_REPOSITORY` into the GHCR prefix, and decides login/push; `scan.sh` validates `SCAN_REPORT`. None of this is exercised by any test, and `scripts/check.sh` does not run anything over `scripts/ci/`. The commit adds no test files.
-    - Why it matters: `AGENTS.md` "Project notes" says logic belongs in `scripts/` "where it is tested". The version format is part of the shared contract (environments.md section 3) that the deploy harness relies on; a regression (e.g. wrong length or an upper-case owner in the ref) would only surface as a failed or mis-tagged push on GitHub.
-    - Suggested fix: Add a small test (e.g. a Vitest or shell test run by `check.sh`) that runs `build.sh` with `PUSH=0` and a stubbed `docker` on `PATH`, asserting the computed refs (`ghcr.io/<lowercased owner>/<repo>/api:<12 chars>`), and the exit code 2 cases (non-hex, short sha, missing `IMAGE_PREFIX`/`GITHUB_REPOSITORY`); and a case for `scan.sh` rejecting absolute and `..` report paths.
+    - Problem: The only GitHub evidence is run 48021085196 for commit ac83781, which predates the fixes (and is no longer in the history after the rebase). Since then the workflow itself changed (all five `uses:` now reference commit SHAs; a job-level `concurrency` group on the build job) and `build.sh` gained the `docker manifest inspect` gate. None of this has executed on GitHub: the SHA references are only verified as tag mappings, and the `manifest inspect` behaviour against GHCR (exit status for a missing tag in a not-yet-existing or existing package, after `docker login` with `GITHUB_TOKEN`) is only exercised by a fake `docker` in `api/test/ci-scripts.test.ts`.
+    - Why it matters: Criterion 4 asks for a green run of "a commit of this task"; the literal wording is met by ac83781, but the evidence does not cover the code being shipped. A wrong SHA or a GHCR answer the fake does not model would make the first post-`done` run on main fail, with no image for that version.
+    - Suggested fix: Before `done`, push the final commit to `wip/tbb-ci` (the workflow triggers on `wip/**`) and record that run's link as criterion-4 evidence; ideally re-run its build job once so the "exists, skipped" path is seen working against GHCR too.
 
 ## P3 Low
 
-- [ ] **CR-3 | GitHub actions pinned by mutable tags while the job holds `packages: write`**
-    - File: `.github/workflows/ci.yml:20-21`, `.github/workflows/ci.yml:33`, `.github/workflows/ci.yml:43`
-    - Category: Security
-    - Problem: `actions/checkout@v5`, `actions/setup-node@v5` and `actions/upload-artifact@v5` are referenced by movable major tags. Trivy was deliberately pinned by digest because of a tag compromise (recorded assumption), but the same reasoning is not applied to the actions. In the `build` job, `actions/checkout` runs with access to a `GITHUB_TOKEN` that has `packages: write`.
-    - Why it matters: A moved tag would let changed action code push to the project's GHCR packages. Risk is low for first-party `actions/*`, but the pinning policy is inconsistent within the same change.
-    - Suggested fix: Pin the three actions to full commit SHAs with the version as a trailing comment (e.g. `actions/checkout@<40-char sha> # v5.x.y`), or record an assumption that first-party actions stay on major tags.
-
-- [ ] **CR-4 | `build.sh` run outside CI can tag a dirty working tree with the HEAD sha**
-    - File: `scripts/ci/build.sh:14`, `scripts/ci/build.sh:41-45`
+- [ ] **CR-2 | `manifest inspect` treats every error as "tag missing" and then rebuilds and pushes over the tag**
+    - File: `scripts/ci/build.sh:57-61`
     - Category: Correctness
-    - Problem: When `COMMIT`/`GITHUB_SHA` are not set, the version comes from `git rev-parse HEAD`, and `docker build` uses the working tree (`.`), which may contain uncommitted changes. `PUSH` defaults to `1`. The script documents local use via `IMAGE_PREFIX`, so a local run pushes an image whose content does not match its version.
-    - Why it matters: environments.md section 3 requires images to come from a clean checkout of the commit ("never from a dirty working tree"). In CI the checkout is always clean, so this only affects manual use.
-    - Suggested fix: When `GITHUB_SHA` is not set and `PUSH=1`, refuse to run if `git status --porcelain` is non-empty (or default `PUSH` to 0 outside CI).
+    - Problem: `docker manifest inspect "$ref" >/dev/null 2>&1` is used as a boolean: any non-zero exit (network error, registry 5xx, rate limit, auth failure) is handled like "no such manifest", so the script builds a new image and pushes it to the existing version tag. The comment on line 57 promises the tag "is never rebuilt or overwritten", which only holds when the registry answers correctly.
+    - Why it matters: In the rare case of a transient registry error on a re-run or on the `main` run of a sha already built on `wip/<id>`, the version tag gets a different digest, which is exactly what the "build once" fix (previous CR-1) is meant to prevent. Likelihood is low because a registry that fails the inspect will often fail the push as well.
+    - Suggested fix: Capture the inspect stderr; skip on exit 0, build only when the error says the manifest is unknown (`no such manifest` / `manifest unknown`), and fail the job on any other error. Confirm on GHCR which message a not-yet-existing package returns before tightening (see CR-1), and add a fake-docker test for the "other error" case.
+
+- [ ] **CR-3 | Scan report is not uploaded when `scan.sh` exits non-zero**
+    - File: `.github/workflows/ci.yml:46-51`
+    - Category: Correctness
+    - Problem: `scan.sh` now keeps the report and propagates Trivy's status when `SCAN_EXIT_CODE != 0` (commit b68e8dd, "keep scan report on findings"), but the `upload-artifact` step has no `if:` condition, so it is skipped whenever the scan step fails. The kept report therefore never reaches the `trivy-deps` artifact in exactly the case the fix was made for.
+    - Why it matters: With the default `SCAN_EXIT_CODE=0` (recorded assumption: report only) CI is unaffected today; it becomes relevant as soon as someone enables gating, when the findings report that `scan.py import` needs is lost.
+    - Suggested fix: Add `if: ${{ !cancelled() }}` to the upload step (pure wiring; `if-no-files-found: error` still flags a run that produced no report), or record that the upload intentionally happens only on success.
+
+## Previous findings
+
+- Previous CR-1 (same commit built and pushed more than once): resolved. `build.sh:57-61` skips build and push for a tag that already exists when `PUSH=1`; the build job is serialized per sha (`ci.yml:30-32`); tests cover one/both tags existing and `PUSH=0` not querying the registry. Residual error-handling weakness reported as CR-2 above.
+- Previous CR-2 (no tests for the scripts): resolved. `api/test/ci-scripts.test.ts` runs the real scripts with a fake `docker` on `PATH` (version derivation, lower-cased prefix, token on stdin only, invalid COMMIT/PUSH/SCAN_REPORT, failure propagation, dirty-tree guard, skip-existing, scan exit status) and checks the workflow shape; it lives in the `api` workspace and therefore runs in `scripts/check.sh`.
+- Previous CR-3 (actions on mutable tags): resolved. All five `uses:` reference 40-hex commit SHAs with the tag as a comment; a test enforces the format. SHA-to-tag mapping per the parent's `git ls-remote --tags` evidence (not re-checked here).
+- Previous CR-4 (dirty tree tagged with HEAD sha): resolved. `build.sh:22-25,47-49` refuses `PUSH=1` with a sha from `git rev-parse HEAD` and a non-empty `git status --porcelain`, before any docker call; `COMMIT`/`GITHUB_SHA` bypass it as documented. Tests cover dirty, clean and both bypasses.
+- TW-2: `scan.sh:32-55` is correct under `set -eu`: `cmd > "$tmp" || status=$?` is an `||` list, so `set -e` does not fire and the status is captured; a non-empty temp file is moved into place, an empty one removed with status forced to non-zero. TW-3: `PUSH` is validated to `0|1` first (`build.sh:16-20`).
 
 ## Criteria check
 
-1. Jobs `test`, `build`, `scan` exist; every step that does work is a single `sh scripts/ci/<job>.sh`; the remaining steps are checkout, setup-node (`.nvmrc`) and upload-artifact, covered by the recorded assumption. `test.sh` execs `scripts/check.sh`. Met.
-2. `build.sh` builds `api` and `web` from the repo root with their Dockerfiles, tags `ghcr.io/<owner lowercased>/<repo>/{api,web}:<first 12 chars of GITHUB_SHA>`, logs in with the job token via `--password-stdin`, and pushes. Job-level `packages: write` is set; top level is `contents: read`. Met in code, subject to CR-1; not yet shown to work on GitHub.
-3. `scan.sh` runs `trivy fs --scanners vuln --format json` from `aquasec/trivy:0.77.0` pinned by digest against a read-only mount, JSON on stdout redirected to `reports/trivy-deps.json` via a temp file; the workflow uploads it as artifact `trivy-deps` with `if-no-files-found: error`. `reports/` is git-ignored. Met in code; not yet shown to work on GitHub.
-4. No workflow run exists yet for this task (no `origin/wip/tbb-ci`, `gh run list` empty, criterion unverified). Not met yet; must be shown with a link before `done`.
-5. Node: `setup-node` reads `.nvmrc` (`24`), matching `engines` `>=24 <25` and the `node:24-alpine` Dockerfiles. Postgres: the `test` job runs the same `check.sh`, whose API tests start `postgres:17-alpine` via Docker (`api/test/setup.ts:12`), available on `ubuntu-24.04`. Met.
-
-Shell portability: all three scripts use `#!/bin/sh` and `set -eu`, quoted expansions, POSIX parameter expansion (`${#VAR}`, `${VAR%%/*}`), POSIX bracket negation `[!0-9a-f]`, `tr '[:upper:]' '[:lower:]'`; no bashisms found by reading. Token handling: the token is passed only to the build step and piped to `docker login --password-stdin`; it is not echoed.
-
-## Notes
-
-- The working tree has uncommitted mode changes (`100755 -> 100644`) on the three `scripts/ci/*.sh` files. They are outside the reviewed scope. The workflow invokes the scripts with `sh`, so the mode does not affect CI, but committing them would change the task diff after this review; decide deliberately whether to keep or discard them.
+1. Jobs `test`, `build`, `scan`; the only `run:` steps are `sh scripts/ci/{test,build,scan}.sh`; other steps are checkout, setup-node (`.nvmrc`) and upload-artifact, per the recorded assumption. `test.sh` execs `scripts/check.sh`. Met.
+2. `build.sh` builds `api` and `web` with their Dockerfiles from the repo root, tags `ghcr.io/<lower-cased owner/repo>/{api,web}:<first 12 chars of GITHUB_SHA>`, logs in via `--password-stdin`, pushes, and does not overwrite an existing tag. Met in code; the post-fix path is not yet shown on GitHub (CR-1).
+3. `scan.sh` runs pinned `aquasec/trivy:0.77.0@sha256:...` `fs --scanners vuln --format json` on a read-only mount into `reports/trivy-deps.json` (git-ignored); the workflow uploads it as `trivy-deps` with `if-no-files-found: error`. Met (upload on non-zero scan exit: CR-3).
+4. Green run 48021085196 exists for pre-fix commit ac83781 (per the parent). Literally met; the final revision is not yet evidenced (CR-1).
+5. Node from `.nvmrc` (24) in `test`; Postgres comes from the same `check.sh` / `api/test/setup.ts` in CI and locally. Met.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task. No P0/P1 defects in the committed code, but CR-1 (version tag rebuilt and overwritten, against "build once") and CR-2 (untested version logic) should be resolved or explicitly dispositioned, and acceptance criterion 4 (a green GitHub Actions run for a commit of this task) is not yet evidenced.
+Material issues found; fix before completing the task. There are no P0/P1 defects, and all four earlier findings are resolved. Before `done`, the final revision should get its own green GitHub Actions run, recorded as evidence (CR-1). CR-2 and CR-3 are low-priority hardening items; fix them or give them an explicit disposition.
