@@ -19,8 +19,9 @@ The service as specified in `docs/testbed-spec.md` sections 2-4, with tests.
       (paging limits, reserved `seed-` slugs, unknown path 404, wrong method 405, resolve records a
       hit in one transaction).
   - verified (2026-12-08 09:34+0100 by dell26/agent-2): npx vitest run test/api.test.ts test/slug-retry.test.ts in api/ against real Postgres -> 231 passed (every endpoint/error code, paging limits, reserved seed- slugs 400, unknown path 404, wrong method 405 + Allow, CORS incl. preflight, resolve 302 + hit row in one transaction)
-- [ ] `shortlinks seed --if-empty` and `--reset` as in section 4; a test checks the check values
+- [x] `shortlinks seed --if-empty` and `--reset` as in section 4; a test checks the check values
       (50 links, 12750 hits, `top`) and that `--reset` exits 2 unless `APP_ENV=dev`.
+  - verified (2026-12-08 09:34+0100 by dell26/agent-2): npx vitest run test/seed.test.ts test/cli.test.ts in api/ -> pass: --if-empty yields 50 links, sum 12750 = 12750 hits, top check; --reset reloads atomically; cli 'seed --reset' exits 2 unless APP_ENV=dev
 - [ ] `sh .taskcheck` passes.
 
 ## Notes
