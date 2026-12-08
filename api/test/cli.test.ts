@@ -174,6 +174,38 @@ describe("shortlinks CLI process", () => {
     expect(result.code).toBe(0);
   });
 
+  it("serve writes only JSON log lines to stdout: started (no secrets) and one line per request", async () => {
+    const port = await freePort();
+    let stop: () => void = () => undefined;
+    const env = {
+      PORT: String(port),
+      APP_ENV: "dev",
+      APP_VERSION: "v-test",
+      DATABASE_URL: "postgres://u:very-secret@127.0.0.1:1/none",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "",
+    };
+    const done = runCli(["serve"], { env, onStart: (kill) => (stop = kill) });
+    try {
+      await getWhenUp(`http://127.0.0.1:${port}/healthz`);
+      expect((await fetch(`http://127.0.0.1:${port}/version`)).status).toBe(200);
+      const metrics = await (await fetch(`http://127.0.0.1:${port}/metrics`)).text();
+      expect(metrics).toContain('http_server_requests_total{method="get",route="/version",status="200"} 1');
+    } finally {
+      stop();
+    }
+    const result = await done;
+    expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain("very-secret");
+    const records = result.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(records.map((r) => r.msg)).toEqual(["started", "request"]);
+    expect(records[0]).toMatchObject({ level: "info", service: "shortlinks", version: "v-test", env: "dev", project: "b" });
+    expect(records[0]?.settings).toMatchObject({ PORT: port, APP_ENV: "dev", LOG_LEVEL: "info" });
+    expect(records[1]).toMatchObject({ route: "/version", status: 200, trace_id: expect.stringMatching(/^[0-9a-f]{32}$/) as unknown });
+  });
+
   // TW-5 / CR-8 (fifth test pass): maxParamLength is set via routerOptions, so starting the server
   // writes no Fastify deprecation warning (FSTDEP022) or any other process warning to stderr. Fastify
   // warns only once per process, so this runs in a fresh process instead of the shared test worker.
