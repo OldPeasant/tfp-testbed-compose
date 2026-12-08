@@ -1,10 +1,11 @@
 ---
 title: Short-links API, migrations and baseline seed
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [tbb-scaffold]
 touches: [api/src,api/migrations,api/test]
 prio: 1
+lease_until: 2026-12-08T08:20:03Z
 ---
 ## Goal
 
