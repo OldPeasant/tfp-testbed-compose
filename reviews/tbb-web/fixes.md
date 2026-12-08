@@ -50,3 +50,75 @@ Remaining unresolved findings:
 ## Final status
 
 All validated findings fixed and validation passed. The exception is `.taskcheck`, which is blocked only by the untracked `.apiwt/` directory, not by this task's code.
+
+---
+
+# Fix Report (round 2: code review findings)
+
+Date: 2026-12-08
+
+Task: tbb-web (static frontend for the short-link service)
+
+Scope: current task; findings CR-1 and CR-2 from `reviews/tbb-web/review.md` (both P3, approved by the parent), HEAD 6f6d0a7
+
+## Fixed findings
+
+### CR-1 — Field errors in the create form are linked only through `aria-errormessage`
+
+Files changed:
+- `web/src/views/create.ts`
+- `web/test/views-edge.test.ts`
+
+Problem:
+When `invalid_url`, `invalid_slug` or `slug_taken` was shown at a field, the input only got `aria-invalid` and `aria-errormessage`. Not every screen reader announces `aria-errormessage`, so focusing the field could announce "invalid" without the API's message.
+
+Fix:
+Added a small `setDescribedBy(el, id, on)` helper in `create.ts`. It adds an id to `aria-describedby` or removes it, keeps the other ids, and never duplicates one. `showError` adds the error box id (`url-error` / `slug-error`), so the slug input reads `slug-help slug-error`. `clearErrors` removes it again, which brings the slug input back to `slug-help` and removes the attribute from the url input. `aria-errormessage` is still set as before.
+
+Tests: the existing test "shows an invalid slug at the slug field and focuses it" now also checks `aria-describedby`. The new test "links a field error through aria-describedby only while it is shown" covers the url error, moving the error to the slug field, the same error twice (no duplicate id), and the cleanup after a successful submit.
+
+Validation:
+- `npm test -w web` — Pass
+
+### CR-2 — `main` is made focusable for route changes but never focused
+
+Files changed:
+- `web/src/app.ts`
+- `web/test/views-edge.test.ts`
+
+Problem:
+`<main id="content" tabindex="-1">` and the `main:focus` style were set up for moving focus on a route change, but nothing called `main.focus()`. After hash navigation, focus stayed on the link that was clicked.
+
+Fix:
+The `hashchange` handler now calls `main.focus()` after `render()`. The initial render in `mount` and the public `render()` method do not move focus, so the first page load leaves the browser's focus alone.
+
+Tests: the new test "moves focus to the content on navigation but not on the first render" focuses a button, mounts the app, and checks that focus stays on the button. It then navigates to `#/new` and checks that focus is on `main` and the new view is rendered.
+
+Validation:
+- `npm test -w web` — Pass
+
+## Not fixed
+
+None.
+
+## Validation summary
+
+Focused tests:
+- `npm test -w web` — Pass, 5 files, 79 tests (75 before, plus 2 new tests and stronger assertions in 1 existing test)
+
+Full test suite:
+- Not run in this round. Only `web/` changed, and the API suite is unaffected.
+
+Lint/type-check/build:
+- `npx eslint web` — Pass
+- `npm run -w web typecheck` — Pass
+
+`.taskcheck`:
+- Not run. It is still blocked by the untracked `.apiwt/` directory (see round 1). The parent runs it.
+
+Remaining unresolved findings:
+0
+
+## Final status
+
+All validated findings fixed and validation passed.

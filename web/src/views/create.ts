@@ -71,6 +71,7 @@ export function createView(api: ApiClient): View {
     ] as const) {
       input.removeAttribute("aria-invalid");
       input.removeAttribute("aria-errormessage");
+      setDescribedBy(input, box.id, false);
       box.hidden = true;
       box.textContent = "";
     }
@@ -91,6 +92,8 @@ export function createView(api: ApiClient): View {
     box.hidden = false;
     input.setAttribute("aria-invalid", "true");
     input.setAttribute("aria-errormessage", box.id);
+    // Not every screen reader announces `aria-errormessage`; `aria-describedby` is read on focus.
+    setDescribedBy(input, box.id, true);
     input.focus();
   };
 
@@ -133,6 +136,14 @@ export function createView(api: ApiClient): View {
       return pending;
     },
   };
+}
+
+/** Adds `id` to, or removes it from, the element's `aria-describedby`, keeping the other ids. */
+function setDescribedBy(el: HTMLElement, id: string, on: boolean): void {
+  const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((x) => x !== "" && x !== id);
+  if (on) ids.push(id);
+  if (ids.length > 0) el.setAttribute("aria-describedby", ids.join(" "));
+  else el.removeAttribute("aria-describedby");
 }
 
 function created(link: Link): HTMLElement {

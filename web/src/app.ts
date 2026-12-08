@@ -88,8 +88,11 @@ export function mount(root: HTMLElement, config: unknown, win: Window = window):
     return view.ready;
   };
 
+  // On navigation (not the first render), move focus to the new content so keyboard and
+  // screen-reader users notice the page change; the initial page load keeps the browser's focus.
   const onHashChange = () => {
     void render();
+    main.focus();
   };
   win.addEventListener("hashchange", onHashChange);
   void render();

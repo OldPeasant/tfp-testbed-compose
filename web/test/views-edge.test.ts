@@ -130,12 +130,47 @@ describe("create view edge cases", () => {
       expect(box?.hidden).toBe(false);
       expect(text(box)).toBe("slug must be 3-32 of a-z, 0-9, -");
       expect(view.el.querySelector("#slug")?.getAttribute("aria-errormessage")).toBe("slug-error");
+      expect(view.el.querySelector("#slug")?.getAttribute("aria-describedby")).toBe("slug-help slug-error");
+      expect(view.el.querySelector("#url")?.hasAttribute("aria-describedby")).toBe(false);
       expect(document.activeElement?.id).toBe("slug");
       expect(view.el.querySelector<HTMLElement>("#url-error")?.hidden).toBe(true);
       expect(view.el.querySelector<HTMLElement>(".create-form > [role='alert']")?.hidden).toBe(true);
     } finally {
       view.el.remove();
     }
+  });
+
+  it("links a field error through aria-describedby only while it is shown", async () => {
+    let answer = json(400, { error: "invalid_url", message: "url must be an absolute http(s) URL" });
+    const { api } = fakeApi(() => answer);
+    const view = createView(api);
+    const url = view.el.querySelector("#url")!;
+    const slug = view.el.querySelector("#slug")!;
+
+    fill(view.el, "nope", "");
+    await view.ready;
+    expect(url.getAttribute("aria-describedby")).toBe("url-error");
+    expect(slug.getAttribute("aria-describedby")).toBe("slug-help");
+
+    answer = json(409, { error: "slug_taken", message: "slug already exists" });
+    fill(view.el, "https://example.com", "taken");
+    await view.ready;
+    expect(url.hasAttribute("aria-describedby")).toBe(false);
+    expect(slug.getAttribute("aria-describedby")).toBe("slug-help slug-error");
+
+    // The same error again does not add the id twice (a Response body can be read only once).
+    answer = json(409, { error: "slug_taken", message: "slug already exists" });
+    fill(view.el, "https://example.com", "taken");
+    await view.ready;
+    expect(slug.getAttribute("aria-describedby")).toBe("slug-help slug-error");
+
+    answer = json(201, link(1));
+    fill(view.el, "https://example.com", "");
+    await view.ready;
+    expect(url.hasAttribute("aria-describedby")).toBe(false);
+    expect(slug.getAttribute("aria-describedby")).toBe("slug-help");
+    expect(url.hasAttribute("aria-invalid")).toBe(false);
+    expect(slug.hasAttribute("aria-invalid")).toBe(false);
   });
 
   it("shows an unreachable API above the button and keeps the input", async () => {
@@ -310,6 +345,25 @@ describe("app shell routing", () => {
     const before = requested.length;
     await go("#/?page=2");
     expect(requested).toHaveLength(before);
+  });
+
+  it("moves focus to the content on navigation but not on the first render", async () => {
+    const before = document.createElement("button");
+    document.body.append(before);
+    const root = document.createElement("div");
+    document.body.append(root);
+    try {
+      before.focus();
+      apps.push(mount(root, { API_BASE_URL: BASE }));
+      expect(document.activeElement).toBe(before);
+
+      await go("#/new");
+      expect(document.activeElement).toBe(root.querySelector("main"));
+      expect(root.querySelector("main h1")?.textContent).toBe("New short link");
+    } finally {
+      root.remove();
+      before.remove();
+    }
   });
 
   it("keeps the newest page when an older answer arrives last", async () => {
