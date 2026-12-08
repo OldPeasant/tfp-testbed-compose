@@ -1,11 +1,11 @@
 ---
 title: TypeScript workspaces skeleton, check with lint, typecheck and tests against Postgres
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: []
 touches: [package.json,package-lock.json,.nvmrc,tsconfig.base.json,eslint.config.js,api/package.json,api/tsconfig.json,api/src/cli.ts,api/test/setup.ts,api/test/smoke.test.ts,api/Dockerfile,web/package.json,web/tsconfig.json,web/Dockerfile,scripts/check.sh,.taskcheck,.dockerignore,docs/ARCHITECTURE.md]
 prio: 1
-lease_until: 2026-12-08T08:15:17Z
+lease_until: 
 ---
 ## Goal
 
@@ -37,3 +37,4 @@ disposable Postgres.
 - ASSUMPTION (2026-12-08 08:54+0100 by dell26/agent-1): Test Postgres is started with the plain docker CLI (no testcontainers dependency) in Vitest globalSetup; each test gets an empty DB via createTestDatabase() (CREATE DATABASE ... TEMPLATE template0). TEST_DATABASE_URL skips the container (CI service), CONTAINER_CLI=podman for Podman.
 - ASSUMPTION (2026-12-08 08:54+0100 by dell26/agent-1): web image uses nginxinc/nginx-unprivileged (listens on 8080, non-root); /config.js injection of API_BASE_URL is left to tbb-web (its acceptance criterion), compose maps the port (tbb-deploy).
 - ASSUMPTION (2026-12-08 08:54+0100 by dell26/agent-1): API image runs compiled JS (tsc -> api/dist) with /usr/local/bin/shortlinks symlinked to dist/cli.js; locally 'npm run -w api cli' runs the TS source via tsx. Fastify logger is off until tbb-signals adds pino JSON logs.
+- done by dell26/agent-1: `sh scripts/check.sh` passed in 7s on 202545985; criteria verified 6/6
