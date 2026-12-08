@@ -25,3 +25,4 @@ have something to find.
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Injected error body is {"error":"injected_fault","message":"injected fault"}: section 5 shows only error, but section 2 says every error has a message
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): When several faults hit one request, the span attribute testbed.fault and log field fault are a comma-joined string in injection order (e.g. latency,error); the spec names one value only
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Faults apply only to the routes' own methods on /api/* and /r/{slug} (GET/POST/HEAD); 404 unknown paths, 405 answers and CORS preflights are never faulted
+- ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Latency is applied before the error check (an injected error is delayed too); slow_query applies to every resolve (also unknown slugs) regardless of FAULT_ROUTES
