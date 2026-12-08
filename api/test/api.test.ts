@@ -336,6 +336,29 @@ describe("GET /r/{slug} (resolve)", () => {
     expect(res.headers.location).toBe("http://unreachable.invalid:1/x?y=1#z");
   });
 
+  // CR-1 (reviews/tbb-api/review.md): the stored url is kept as given; Location is header-safe.
+  it("non-ASCII URL: stored as given, resolves with a percent-encoded Location", async () => {
+    const created = await create({ url: "https://example.com/日本", slug: "nihon" });
+    expect(created.statusCode).toBe(201);
+    expect(created.json<{ url: string }>().url).toBe("https://example.com/日本");
+    const res = await t.app.inject({ method: "GET", url: "/r/nihon" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/%E6%97%A5%E6%9C%AC");
+    const { rows } = await t.pool.query("SELECT hits FROM links WHERE slug = 'nihon'");
+    expect(rows).toEqual([{ hits: 1 }]);
+  });
+
+  it.each([
+    ["tab", "https://example.com/a\tb", "https://example.com/ab"],
+    ["newline", "https://example.com/a\r\nb", "https://example.com/ab"],
+    ["space", "https://example.com/a b", "https://example.com/a%20b"],
+  ])("URL with an embedded %s resolves with 302 and a header-safe Location", async (_name, url, location) => {
+    expect((await create({ url, slug: "odd-chars" })).statusCode).toBe(201);
+    const res = await t.app.inject({ method: "GET", url: "/r/odd-chars" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe(location);
+  });
+
   it("resolves baseline-style seed- links (reserved only for POST)", async () => {
     await insertAt("seed-001", "2026-01-01T01:00:00Z");
     const res = await t.app.inject({ method: "GET", url: "/r/seed-001" });
@@ -545,8 +568,7 @@ describe("error handling", () => {
     }
   });
 
-  // BUG TW-2 (reviews/tbb-api/tests.md): fails until malformed URLs get the contract error body.
-  // Section 2: errors always have the body {error, message}; recorded assumption: framework 4xx keep
+  // TW-2 (reviews/tbb-api/tests.md). Section 2: errors always have the body {error, message}; recorded assumption: framework 4xx keep
   // their status with error bad_request.
   it("a framework 4xx (malformed percent-encoding in the path) keeps its status with error bad_request", async () => {
     for (const url of ["/api/links/%E0%A4%A", "/r/%E0%A4%A"]) {
@@ -554,8 +576,13 @@ describe("error handling", () => {
     }
   });
 
-  // BUG TW-1 (reviews/tbb-api/tests.md): fails until app.ts stops mapping FST_ERR_CTP_BODY_TOO_LARGE
-  // to 400 invalid_url. Recorded assumption: framework 4xx such as 413 keep their status, error bad_request.
+  it("a framework 4xx for a malformed URL still gets the CORS headers", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/r/%E0%A4%A", headers: { origin: "http://web.test" } });
+    expectError(res, 400, "bad_request");
+    expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+  });
+
+  // TW-1 / CR-2 (reviews/tbb-api): FST_ERR_CTP_BODY_TOO_LARGE is not mapped to 400 invalid_url. Recorded assumption: framework 4xx such as 413 keep their status, error bad_request.
   it("a body over the size limit keeps its 413 status with error bad_request (recorded assumption)", async () => {
     const res = await t.app.inject({
       method: "POST",
@@ -564,6 +591,17 @@ describe("error handling", () => {
       payload: JSON.stringify({ url: "https://example.com/" + "x".repeat(2 * 1024 * 1024) }),
     });
     expectError(res, 413, "bad_request");
+  });
+
+  it("an invalid content length keeps its status with error bad_request", async () => {
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/api/links",
+      headers: { "content-type": "application/json", "content-length": "3" },
+      payload: JSON.stringify({ url: "https://example.com/" }),
+    });
+    // FST_ERR_CTP_INVALID_CONTENT_LENGTH (400): keeps its status, error bad_request, not invalid_url.
+    expectError(res, 400, "bad_request");
   });
 });
 
@@ -585,6 +623,21 @@ describe("unknown paths and wrong methods", () => {
     ["PUT", "/version"],
   ])("%s %s -> 405 method_not_allowed with Allow", async (method, url) => {
     const res = await t.app.inject({ method: method as "GET", url });
+    expectError(res, 405, "method_not_allowed");
+    expect(res.headers.allow).toContain("GET");
+  });
+
+  it.each([
+    ["PUT", "/api/links"],
+    ["PATCH", "/api/links"],
+    ["DELETE", "/api/links/x"],
+  ])("%s %s with a malformed JSON body -> 405 method_not_allowed, not 400 (CR-3)", async (method, url) => {
+    const res = await t.app.inject({
+      method: method as "GET",
+      url,
+      headers: { "content-type": "application/json" },
+      payload: "{nope",
+    });
     expectError(res, 405, "method_not_allowed");
     expect(res.headers.allow).toContain("GET");
   });

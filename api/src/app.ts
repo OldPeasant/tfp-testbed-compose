@@ -50,6 +50,21 @@ const ROUTES: Record<string, string[]> = {
 };
 const ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH"];
 
+/** Body parser errors that mean "the body is not a JSON object" (no url in it): 400 invalid_url. */
+const BODY_SHAPE_ERRORS = new Set([
+  "FST_ERR_CTP_INVALID_MEDIA_TYPE",
+  "FST_ERR_CTP_EMPTY_JSON_BODY",
+  "FST_ERR_CTP_INVALID_JSON_BODY",
+]);
+
+/**
+ * The Location value for a stored URL. Stored URLs are kept as given; one with characters that are
+ * not allowed in a header (non-ASCII, tab, CR/LF, space) is sent in its percent-encoded WHATWG form.
+ */
+function locationFor(url: string): string {
+  return /^[\x21-\x7e]*$/.test(url) ? url : new URL(url).href;
+}
+
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
@@ -73,7 +88,15 @@ function invalidPaging(): ApiError {
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const config = options.config ?? loadConfig();
   // Logging (pino, JSON on stdout) is configured by tbb-signals; off until then.
-  const app = Fastify({ logger: false });
+  const app = Fastify({
+    logger: false,
+    // Errors Fastify answers before routing (e.g. FST_ERR_BAD_URL) use the contract error format too.
+    frameworkErrors: (err, request, reply) => {
+      const status = typeof err.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
+      applyCors(request, reply);
+      void sendError(reply, status, "bad_request", err.message);
+    },
+  });
 
   let pool = options.pool;
   if (pool === undefined && config.databaseUrl !== undefined) {
@@ -88,13 +111,16 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   // CORS (testbed-spec section 2): only for the origins in CORS_ORIGINS.
   const allowed = new Set(config.corsOrigins);
-  app.addHook("onSend", async (request, reply) => {
+  function applyCors(request: FastifyRequest, reply: FastifyReply): void {
     const origin = request.headers.origin;
     if (origin !== undefined && allowed.has(origin)) {
       reply.header("access-control-allow-origin", origin);
       reply.header("access-control-expose-headers", "Location");
     }
     if (allowed.size > 0) reply.header("vary", "Origin");
+  }
+  app.addHook("onSend", async (request, reply) => {
+    applyCors(request, reply);
   });
 
   app.setNotFoundHandler((request, reply) =>
@@ -104,7 +130,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.setErrorHandler((err: unknown, request, reply) => {
     if (err instanceof ApiError) return sendError(reply, err.status, err.code, err.message);
     const e = err as { statusCode?: number; code?: string; message?: string };
-    if (typeof e.code === "string" && e.code.startsWith("FST_ERR_CTP_")) {
+    if (typeof e.code === "string" && BODY_SHAPE_ERRORS.has(e.code)) {
       // Body that isn't a JSON object (bad JSON, wrong content type, empty): there is no url in it.
       return sendError(reply, 400, "invalid_url", `request body must be a JSON object with "url": ${e.message ?? ""}`);
     }
@@ -119,11 +145,15 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   for (const [url, methods] of Object.entries(ROUTES)) {
     const allowHeader = [...methods, ...(methods.includes("GET") ? ["HEAD"] : []), "OPTIONS"].join(", ");
     const others = ALL_METHODS.filter((m) => !methods.includes(m) && !(m === "HEAD" && methods.includes("GET")));
+    // Answered in onRequest, before the body is parsed: a malformed body must not turn 405 into 400.
     app.route({
       method: others,
       url,
-      handler: (request, reply) =>
+      onRequest: async (request, reply) =>
         sendError(reply.header("allow", allowHeader), 405, "method_not_allowed", `${request.method} is not allowed here`),
+      handler: () => {
+        throw new Error("unreachable: answered in onRequest");
+      },
     });
     app.options(url, (_request, reply) => {
       reply.header("allow", allowHeader);
@@ -220,7 +250,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     };
     const url = await resolveAndRecordHit(db(), slug, header("user-agent"), header("referer"));
     if (url === null) throw new ApiError(404, "not_found", `no link ${slug}`);
-    return reply.code(302).header("location", url).send();
+    return reply.code(302).header("location", locationFor(url)).send();
   });
 
   return app;
