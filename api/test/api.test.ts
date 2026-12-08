@@ -89,6 +89,19 @@ describe("POST /api/links", () => {
     expectError(await create(body), 400, "invalid_url");
   });
 
+  // Third test pass on CR-4: the body-error -> invalid_url mapping is now limited to POST /api/links
+  // (by route pattern), so it must still apply there, also with a query string.
+  it.each([
+    ["an unsupported content type", "/api/links", "application/xml", "<url>https://example.com/</url>"],
+    ["text/plain", "/api/links", "text/plain", "https://example.com/"],
+    ["an empty JSON body", "/api/links", "application/json", ""],
+    ["malformed JSON with a query string", "/api/links?src=test", "application/json", "{nope"],
+  ])("POST with %s is still 400 invalid_url", async (_what, url, contentType, payload) => {
+    expectError(await t.app.inject({ method: "POST", url, headers: { "content-type": contentType }, payload }), 400, "invalid_url");
+    const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM links");
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
   it("rejects a body that is not a JSON object with 400 invalid_url", async () => {
     expectError(
       await t.app.inject({ method: "POST", url: "/api/links", headers: { "content-type": "application/json" }, payload: "{nope" }),
@@ -637,6 +650,46 @@ describe("error handling", () => {
     expectError(await t.app.inject({ method: "GET", url }), 404, "not_found");
   });
 
+  // Third test pass on the CR-6 fix (FST_ERR_MAX_PARAM_LENGTH -> 404 in frameworkErrors).
+  it("a 100-character slug (at the router limit) and a 101-character one both answer 404 not_found", async () => {
+    for (const n of [100, 101]) {
+      const slug = "b".repeat(n);
+      expectError(await t.app.inject({ method: "GET", url: `/r/${slug}` }), 404, "not_found");
+      expectError(await t.app.inject({ method: "GET", url: `/api/links/${slug}` }), 404, "not_found");
+    }
+  });
+
+  it("an over-long slug 404 carries the CORS headers for an allowed origin and only Vary for another", async () => {
+    const allowed = await t.app.inject({ method: "GET", url: `/r/${longSlug}`, headers: { origin: "http://web.test" } });
+    expectError(allowed, 404, "not_found");
+    expect(allowed.headers["access-control-allow-origin"]).toBe("http://web.test");
+    expect(String(allowed.headers["access-control-expose-headers"])).toContain("Location");
+    const other = await t.app.inject({ method: "GET", url: `/api/links/${longSlug}`, headers: { origin: "http://evil.test" } });
+    expectError(other, 404, "not_found");
+    expect(other.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(String(other.headers.vary)).toContain("Origin");
+  });
+
+  it("an over-long slug 404 message names the path without the query string", async () => {
+    const res = await t.app.inject({ method: "GET", url: `/r/${longSlug}?token=fictitious-secret` });
+    expectError(res, 404, "not_found");
+    const { message } = res.json<{ message: string }>();
+    expect(message).toContain(`/r/${longSlug}`);
+    expect(message).not.toContain("fictitious-secret");
+  });
+
+  it("HEAD with an over-long slug is 404 and records nothing", async () => {
+    const res = await t.app.inject({ method: "HEAD", url: `/r/${longSlug}` });
+    expect(res.statusCode).toBe(404);
+    const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM hits");
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it("other framework errors are not turned into 404 by the over-long slug mapping", async () => {
+    // Malformed percent-encoding in a slug: still the framework's 400, not 404.
+    expectError(await t.app.inject({ method: "GET", url: "/r/%E0%A4%A" }), 400, "bad_request");
+  });
+
   it("an invalid content length keeps its status with error bad_request", async () => {
     const res = await t.app.inject({
       method: "POST",
@@ -748,6 +801,38 @@ describe("unknown paths and wrong methods", () => {
     expect(res.headers.allow).not.toContain(method);
   });
 
+  // Third test pass on CR-5: the full method x known-path matrix. Every method Fastify 5 routes is
+  // either the route's own (or HEAD for a GET route), the OPTIONS preflight, or 405 with an exact Allow.
+  const ROUTED_METHODS = ["GET", "HEAD", "TRACE", "DELETE", "OPTIONS", "PATCH", "PUT", "POST", "QUERY"];
+  const KNOWN_PATHS: [string, string[]][] = [
+    ["/api/links", ["GET", "POST"]],
+    ["/api/links/x", ["GET"]],
+    ["/api/links/x/stats", ["GET"]],
+    ["/api/stats", ["GET"]],
+    ["/r/x", ["GET"]],
+    ["/healthz", ["GET"]],
+    ["/readyz", ["GET"]],
+    ["/version", ["GET"]],
+  ];
+  it("the routed method set is the one the 405 matrix below assumes", () => {
+    expect([...t.app.supportedMethods].sort()).toEqual([...ROUTED_METHODS].sort());
+  });
+  it.each(KNOWN_PATHS.flatMap(([url, own]) => ROUTED_METHODS.filter((m) => !own.includes(m) && m !== "HEAD" && m !== "OPTIONS").map((m) => [m, url, own] as const)))(
+    "%s %s -> 405 with exactly its own methods, HEAD and OPTIONS in Allow",
+    async (method, url, own) => {
+      const res = await t.app.inject({ method: method as "GET", url, headers: { "content-type": "application/json" }, payload: "{}" });
+      expectError(res, 405, "method_not_allowed");
+      expect(String(res.headers.allow).split(", ").sort()).toEqual([...own, "HEAD", "OPTIONS"].sort());
+    },
+  );
+
+  // Section 2: wrong method on a known path is 405, whatever the slug (see the next test). An
+  // over-long slug is an unknown slug (CR-6), so the method rule still applies.
+  it("wrong method with an over-long (101-character) slug is 405, like any unknown slug", async () => {
+    const res = await t.app.inject({ method: "DELETE", url: `/r/${"a".repeat(101)}` });
+    expectError(res, 405, "method_not_allowed");
+  });
+
   it("wrong method on a known path is 405 even for a slug that does not exist", async () => {
     expectError(await t.app.inject({ method: "DELETE", url: "/r/does-not-exist" }), 405, "method_not_allowed");
   });
@@ -843,6 +928,56 @@ describe("CORS", () => {
     expect(res.body).toBe("");
     expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
     expect(res.headers["access-control-allow-methods"]).toContain("GET");
+  });
+
+  // Third test pass on CR-4: the preflight (now answered in onRequest) on every known path, with a
+  // body that the parser would reject, keeps the exact headers.
+  it.each([
+    ["/api/links", "GET, POST", "GET, POST, HEAD, OPTIONS"],
+    ["/api/links/x", "GET", "GET, HEAD, OPTIONS"],
+    ["/api/links/x/stats", "GET", "GET, HEAD, OPTIONS"],
+    ["/api/stats", "GET", "GET, HEAD, OPTIONS"],
+    ["/r/x", "GET", "GET, HEAD, OPTIONS"],
+    ["/healthz", "GET", "GET, HEAD, OPTIONS"],
+    ["/readyz", "GET", "GET, HEAD, OPTIONS"],
+    ["/version", "GET", "GET, HEAD, OPTIONS"],
+  ])("OPTIONS %s with a malformed body: 204 with exact preflight headers", async (url, allowMethods, allow) => {
+    const res = await t.app.inject({
+      method: "OPTIONS",
+      url,
+      headers: { origin: "http://web.test", "access-control-request-method": "GET", "content-type": "application/json" },
+      payload: "{nope",
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe("");
+    expect(res.headers["access-control-allow-methods"]).toBe(allowMethods);
+    expect(res.headers.allow).toBe(allow);
+    expect(res.headers["access-control-allow-headers"]).toBe("Content-Type");
+    expect(res.headers["access-control-max-age"]).toBe("600");
+    expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+  });
+
+  it("OPTIONS with a body over the size limit is the 204 preflight, not 413", async () => {
+    const res = await t.app.inject({
+      method: "OPTIONS",
+      url: "/api/links",
+      headers: { origin: "http://web.test", "access-control-request-method": "POST", "content-type": "application/json" },
+      payload: JSON.stringify({ url: "https://example.com/" + "x".repeat(2 * 1024 * 1024) }),
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe("");
+  });
+
+  it("OPTIONS with a JSON body creates nothing", async () => {
+    const res = await t.app.inject({
+      method: "OPTIONS",
+      url: "/api/links",
+      headers: { origin: "http://web.test", "content-type": "application/json" },
+      payload: JSON.stringify({ url: "https://example.com/", slug: "not-made" }),
+    });
+    expect(res.statusCode).toBe(204);
+    const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM links");
+    expect(rows).toEqual([{ n: 0 }]);
   });
 
   it("OPTIONS on an unknown path is 404 not_found (recorded assumption)", async () => {
