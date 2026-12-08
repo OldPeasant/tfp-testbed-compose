@@ -25,3 +25,4 @@ describes, driven by TFP's harness (`testbed/deploy b <env> <version>`).
 - [ ] Redeploying the same version with `FAULT_ERROR_RATE=1` on QA makes `/r/seed-001` answer 500
       on QA only.
 - ASSUMPTION (2026-12-08 09:49+0100 by dell26/agent-1): tb-harness (testbed/deploy) is not available in this clone, and the shared stack is not running: verified with the documented docker compose command (via scripts/deploy/up.sh and docker compose --env-file deploy/<env>.env --env-file <version file>), with images built locally from a clean commit and not pushed, and the external network tfp-testbed-obs created by hand for the test and removed afterwards
+- ASSUMPTION (2026-12-08 09:49+0100 by dell26/agent-1): AGENTS.md forbids touching QA/PROD compose projects by hand, so the three-environment check ran DEV as tfp-testbed-b-dev and QA/PROD as projects tbb-verify-qa/-prod with deploy/qa.env and deploy/prod.env (same ports, settings, isolation); all torn down afterwards
