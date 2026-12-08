@@ -1,11 +1,11 @@
 ---
 title: Static frontend (list, create, stats)
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [tbb-scaffold]
 touches: [web]
 prio: 2
-lease_until: 2026-12-08T08:35:23Z
+lease_until: 
 ---
 ## Goal
 
@@ -30,3 +30,4 @@ The static frontend of `docs/testbed-spec.md` section 2 "Frontend", served separ
 - ASSUMPTION (2026-12-08 09:11+0100 by dell26/agent-1): Hash routing (#/, #/?page=N, #/new, #/links/<slug>) so nginx needs no rewrites; times shown in UTC (stats days are UTC days per the spec)
 - ASSUMPTION (2026-12-08 09:11+0100 by dell26/agent-1): Missing/empty API_BASE_URL does not stop the web container; the page shows 'API_BASE_URL is not set' instead. Dev server default (web/public/config.js) is http://localhost:8080 (shortlinks serve default port)
 - ASSUMPTION (2026-12-08 09:11+0100 by dell26/agent-1): happy-dom added as web devDependency for DOM view tests (Vitest), no UI framework at runtime
+- done by dell26/agent-1: `sh scripts/check.sh` passed in 9s on 1ab414c2c; criteria verified 4/4
