@@ -1,10 +1,11 @@
 ---
 title: GitHub Actions workflow (thin)
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [tbb-scaffold]
 touches: [.github/workflows,scripts/ci]
 prio: 2
+lease_until: 2026-12-08T08:50:21Z
 ---
 ## Goal
 
