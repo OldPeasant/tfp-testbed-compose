@@ -1,0 +1,200 @@
+// Tests of the `shortlinks` CLI (src/cli.ts): PORT parsing, command dispatch and `serve`.
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { main, parsePort } from "../src/cli.js";
+
+const API_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_SOURCE = join(API_DIR, "src", "cli.ts");
+
+/** A TCP port that is free right now on 127.0.0.1. */
+async function freePort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolvePort(port));
+    });
+  });
+}
+
+/** Polls GET url until it answers (the server may still be starting). */
+async function getWhenUp(url: string, timeoutMs = 10_000): Promise<Response> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      return await fetch(url);
+    } catch (err) {
+      lastError = err;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  throw new Error(`no answer from ${url}: ${String(lastError)}`);
+}
+
+interface CliRun {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs the CLI source as a separate process (`node --import tsx <script> ...args`). */
+function runCli(
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; script?: string; onStart?: (kill: () => void) => void } = {},
+): Promise<CliRun> {
+  return new Promise((resolveRun, reject) => {
+    const child = spawn(process.execPath, ["--import", "tsx", options.script ?? CLI_SOURCE, ...args], {
+      cwd: API_DIR,
+      env: { ...process.env, ...options.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    // Never leave a server behind, even if the test fails.
+    const guard = setTimeout(() => child.kill("SIGKILL"), 20_000);
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      clearTimeout(guard);
+      resolveRun({ code, signal, stdout, stderr });
+    });
+    options.onStart?.(() => child.kill("SIGTERM"));
+  });
+}
+
+describe("parsePort", () => {
+  it("defaults to 8080 when PORT is unset or empty", () => {
+    expect(parsePort(undefined)).toBe(8080);
+    expect(parsePort("")).toBe(8080);
+  });
+
+  it("accepts the bounds 1 and 65535", () => {
+    expect(parsePort("1")).toBe(1);
+    expect(parsePort("65535")).toBe(65535);
+  });
+
+  it.each(["0", "65536", "70000"])("rejects out-of-range port %s", (value) => {
+    expect(() => parsePort(value)).toThrow(`invalid PORT: ${value}`);
+  });
+
+  it.each(["abc", "-1", "+80", "80.5", "1e3", "0x50", " 80", "80 ", "80abc"])(
+    "rejects non-decimal-integer value %j",
+    (value) => {
+      expect(() => parsePort(value)).toThrow(/invalid PORT/);
+    },
+  );
+});
+
+describe("main command dispatch", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["migrate", "seed"])("%s is a stub: says 'not implemented' on stderr and returns 1", async (cmd) => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(await main([cmd], {})).toBe(1);
+    expect(stderr).toHaveBeenCalledWith(`shortlinks ${cmd}: not implemented\n`);
+  });
+
+  it.each([[[]], [["bogus"]], [["SERVE"]]])("prints usage and returns 2 for %j", async (argv) => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(await main(argv, {})).toBe(2);
+    expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/^usage: shortlinks <serve\|migrate\|seed/));
+  });
+
+  it("serve rejects an invalid PORT without listening", async () => {
+    await expect(main(["serve"], { PORT: "not-a-port" })).rejects.toThrow("invalid PORT: not-a-port");
+  });
+});
+
+describe("serve (in process)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("listens on PORT, answers /healthz and closes on SIGTERM with exit code 0", async () => {
+    const port = await freePort();
+    const handlers: Array<[string, () => void]> = [];
+    const once = process.once.bind(process);
+    vi.spyOn(process, "once").mockImplementation(((event: string, fn: () => void) => {
+      if (event === "SIGTERM" || event === "SIGINT") {
+        handlers.push([event, fn]); // captured instead of installed on the test worker
+        return process;
+      }
+      return once(event, fn);
+    }) as typeof process.once);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as typeof process.exit);
+
+    let settled = false;
+    void main(["serve"], { PORT: String(port) }).finally(() => (settled = true));
+
+    const res = await getWhenUp(`http://127.0.0.1:${port}/healthz`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: "ok" });
+    expect(handlers.map(([event]) => event).sort()).toEqual(["SIGINT", "SIGTERM"]);
+    expect(settled).toBe(false); // serve runs until a signal stops it
+
+    const sigterm = handlers.find(([event]) => event === "SIGTERM")?.[1];
+    sigterm?.();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    await expect(fetch(`http://127.0.0.1:${port}/healthz`)).rejects.toThrow();
+  });
+});
+
+describe("shortlinks CLI process", () => {
+  it("serve listens on PORT, answers /healthz and exits 0 on SIGTERM", async () => {
+    const port = await freePort();
+    let stop: () => void = () => undefined;
+    const done = runCli(["serve"], { env: { PORT: String(port) }, onStart: (kill) => (stop = kill) });
+    try {
+      const res = await getWhenUp(`http://127.0.0.1:${port}/healthz`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ status: "ok" });
+    } finally {
+      stop();
+    }
+    const result = await done;
+    expect(result.code).toBe(0);
+  });
+
+  it("serve with an invalid PORT exits 1 with the reason on stderr", async () => {
+    const result = await runCli(["serve"], { env: { PORT: "99999" } });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("shortlinks: invalid PORT: 99999");
+  });
+
+  it("migrate exits 1 with 'not implemented'", async () => {
+    const result = await runCli(["migrate"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("shortlinks migrate: not implemented");
+  });
+
+  it("an unknown command exits 2 with usage", async () => {
+    const result = await runCli(["bogus"]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toMatch(/^usage: shortlinks/);
+  });
+
+  it("runs when started through a symlink (as /usr/local/bin/shortlinks in the image)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "shortlinks-cli-"));
+    try {
+      const link = join(dir, "shortlinks-link.ts");
+      symlinkSync(CLI_SOURCE, link);
+      const result = await runCli(["seed"], { script: link });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("shortlinks seed: not implemented");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
