@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY api/package.json api/
 COPY web/package.json web/
-RUN npm ci --workspace api --no-audit --no-fund
+RUN npm ci --workspace api --include-workspace-root --no-audit --no-fund
 COPY api/ api/
 RUN npm run -w api build
 
