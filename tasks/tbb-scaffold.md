@@ -28,8 +28,9 @@ disposable Postgres.
 - [x] `api/Dockerfile` (entrypoint `shortlinks`, default command `serve`, non-root) and
       `web/Dockerfile` (nginx serving the built files) build with `docker build`.
   - verified (2026-12-08 08:59+0100 by dell26/agent-1): docker build -f api/Dockerfile . -> built; inspect: Entrypoint [shortlinks] Cmd [serve] User node, docker exec id -> uid=1000(node); docker build -f web/Dockerfile . -> built (nginx-unprivileged), curl 127.0.0.1:18090/ -> built index.html with /assets/index-*.js
-- [ ] `docs/ARCHITECTURE.md`: install (Linux/macOS), run, test, coverage command (where the report
+- [x] `docs/ARCHITECTURE.md`: install (Linux/macOS), run, test, coverage command (where the report
       goes), env vars of `docs/testbed-spec.md` section 6.
+  - verified (2026-12-08 08:59+0100 by dell26/agent-1): docs/ARCHITECTURE.md written: install Linux/macOS, run, test, coverage (npm run coverage -> api/coverage, web/coverage; ran it via test-writer -> pass), env vars of testbed-spec section 6 + FAULT_*
 
 ## Notes
 - Project `SPEC.md` "Stack" and "Layout".
