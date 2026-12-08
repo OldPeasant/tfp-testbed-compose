@@ -18,6 +18,8 @@ put together and how to work with it.
 | `web/` | Vite + TypeScript static frontend: `web/src/` (`api.ts` client, `views/` list/create/stats, hash routes `#/`, `#/new`, `#/links/<slug>`), tests in `web/test/` (happy-dom) |
 | `web/docker/` | nginx site and the start script that writes `/config.js` from `API_BASE_URL` |
 | `api/Dockerfile`, `web/Dockerfile` | images; build context is the repo root |
+| `deploy/compose.yaml`, `deploy/<env>.env` | one environment (db, migrate, seed, api, web) and the settings of DEV/QA/PROD |
+| `scripts/deploy/up.sh` | the documented compose deploy command, for machines without TFP's harness |
 | `scripts/check.sh` | the project check (`.taskcheck` and CI call it) |
 
 ## Install (Linux, macOS)
@@ -51,7 +53,21 @@ docker run --rm shortlinks-api migrate
 ```
 
 The deployed stack (`deploy/compose.yaml`, DEV/QA/PROD) is described in
-`docs/testbed-environments.md`.
+`docs/testbed-environments.md` section 5. Deploys normally go through TFP's harness
+(`testbed/deploy b <env> <version>`). Without it, `scripts/deploy/up.sh` runs the same documented
+command for images that already exist (locally or in `localhost:5001`) and needs the external network
+`tfp-testbed-obs` (the shared stack creates it):
+
+```sh
+docker build -f api/Dockerfile -t localhost:5001/tfp-testbed-b/api:<version> .
+docker build -f web/Dockerfile -t localhost:5001/tfp-testbed-b/web:<version> .
+sh scripts/deploy/up.sh dev <version>                        # project tfp-testbed-b-dev, ports 8181/8191/5481
+sh scripts/deploy/up.sh qa <version> FAULT_ERROR_RATE=1      # a fault for this deploy only
+sh scripts/deploy/up.sh -p my-test qa <version>              # another compose project name
+```
+
+`deploy/<env>.env` holds the settings of each environment (ports, `BASE_URL`, `CORS_ORIGINS`,
+`API_BASE_URL`, `LOG_LEVEL`, all `FAULT_*` off); `APP_VERSION`/`APP_COMMIT` come from the deploy.
 
 ## Test
 
