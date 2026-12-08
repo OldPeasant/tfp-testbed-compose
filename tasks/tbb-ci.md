@@ -22,8 +22,9 @@ Every push to main is tested, built once into images and scanned, with no logic 
 - [x] `scan.sh` runs a dependency scan with Trivy (TFP D26, D29) and uploads its JSON report as a
       workflow artifact (for TFP's `scan.py import` once `p1-dep-scan` lands).
   - verified (2026-12-08 09:44+0100 by dell26/agent-1): Actions run 48021878996 scan job: sh scripts/ci/scan.sh (Trivy 0.77.0 pinned by digest, fs --scanners vuln) -> success, artifact trivy-deps (4332 bytes) uploaded; locally the same trivy fs command on the repo -> JSON report, Target package-lock.json, 0 vulnerabilities
-- [ ] A workflow run on GitHub went green for a commit of this task (link in the evidence). If
+- [x] A workflow run on GitHub went green for a commit of this task (link in the evidence). If
       Actions or GHCR isn't available to the project, hold with that note.
+  - verified (2026-12-08 09:44+0100 by dell26/agent-1): Green runs on wip/tbb-ci: https://github.com/OldPeasant/tfp-testbed-compose/actions/runs/48021878996 (b68e8dda263a, final scripts/workflow; test, build, scan all success) and https://github.com/OldPeasant/tfp-testbed-compose/actions/runs/48021085196 (ac83781e2d3f) -> success
 - [ ] Runtime versions in CI (Node, Postgres for tests) are the ones the check uses.
 - ASSUMPTION (2026-12-08 09:32+0100 by dell26/agent-1): CI also runs on push to wip/** (not only main), so a task's work is tested/built/scanned before done pushes it to main; build pushes ghcr.io/<owner>/<repo>/{api,web}:<12-char sha> for those commits too (immutable sha tags, harmless)
 - ASSUMPTION (2026-12-08 09:32+0100 by dell26/agent-1): Workflow steps besides the scripts are only the unavoidable actions wiring (checkout, setup-node with .nvmrc, upload-artifact for the Trivy report); no inline logic
