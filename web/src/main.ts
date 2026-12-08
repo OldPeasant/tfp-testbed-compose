@@ -1,7 +1,12 @@
-// Placeholder entry point; the views (list, create, stats) are task tbb-web.
-export function title(): string {
-  return "Short links";
+// Entry point: mounts the app with the configuration `/config.js` put on `window`.
+import "./style.css";
+import { mount } from "./app.js";
+
+declare global {
+  interface Window {
+    __APP_CONFIG__?: unknown;
+  }
 }
 
 const root = document.querySelector<HTMLElement>("#app");
-if (root) root.textContent = title();
+if (root) mount(root, window.__APP_CONFIG__);

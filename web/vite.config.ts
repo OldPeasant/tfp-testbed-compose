@@ -6,9 +6,11 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    environment: "happy-dom",
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
+      exclude: ["src/main.ts"],
       reporter: ["text", "html", "json-summary"],
       reportsDirectory: "coverage",
     },

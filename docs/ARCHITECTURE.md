@@ -15,7 +15,8 @@ put together and how to work with it.
 | `api/src/app.ts` | `buildApp()`: the Fastify app without listening (tests use `app.inject()`) |
 | `api/migrations/` | SQL migrations |
 | `api/test/` | Vitest; `setup.ts` starts the disposable Postgres, `db.ts` hands out empty databases |
-| `web/` | Vite + TypeScript static frontend, `web/src/` |
+| `web/` | Vite + TypeScript static frontend: `web/src/` (`api.ts` client, `views/` list/create/stats, hash routes `#/`, `#/new`, `#/links/<slug>`), tests in `web/test/` (happy-dom) |
+| `web/docker/` | nginx site and the start script that writes `/config.js` from `API_BASE_URL` |
 | `api/Dockerfile`, `web/Dockerfile` | images; build context is the repo root |
 | `scripts/check.sh` | the project check (`.taskcheck` and CI call it) |
 
@@ -98,7 +99,9 @@ From `docs/testbed-spec.md` section 6 (and section 5 for faults). All are read a
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | OTLP/HTTP; unset = no trace export |
 | `FAULT_ERROR_RATE`, `FAULT_LATENCY_MS`, `FAULT_LATENCY_JITTER_MS`, `FAULT_SLOW_QUERY_MS`, `FAULT_ROUTES` | `0` | fault injection, all off by default (section 5) |
 
-Frontend container: `API_BASE_URL` (e.g. `http://localhost:8181`), injected at container start as
-`/config.js`.
+Frontend container: `API_BASE_URL` (e.g. `http://localhost:8181`), written at container start to
+`/config.js` (`window.__APP_CONFIG__`) by `web/docker/40-config-js.sh`, so one image serves every
+environment. The dev server uses `web/public/config.js` (`http://localhost:8080`). The API must
+list the frontend's origin in `CORS_ORIGINS`.
 
 Test-only: `TEST_DATABASE_URL` (use an existing Postgres), `CONTAINER_CLI` (default `docker`).
