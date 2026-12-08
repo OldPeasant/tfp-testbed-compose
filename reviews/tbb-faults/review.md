@@ -4,32 +4,31 @@ Date: 2026-12-08
 
 Task: tbb-faults - Fault injection switches
 
-Scope: committed changes of the task, `git diff 766978e..51dbd40` (api/src/config.ts, api/src/faults.ts, api/src/app.ts, api/src/links.ts, api/src/cli.ts, api/test/faults.test.ts, api/test/cli.test.ts, api/test/config.test.ts). Uncommitted test changes by the concurrent test-writer were not reviewed.
+Scope: committed changes of the task, `git diff d602cbd..c0bf4d7` excluding `tasks/` and `reviews/` (api/src/app.ts, api/src/cli.ts, api/src/config.ts, api/src/faults.ts, api/src/links.ts, api/test/cli.test.ts, api/test/config.test.ts, api/test/faults.test.ts, api/test/faults-edge.test.ts). Round 2: focus on the fix commit c0bf4d7 (CR-1 / TW-1) and the edge-case tests in api/test/faults-edge.test.ts. Round 1 reviewed the same production code as commit 51dbd40; it now appears, rebased, as c719578. Apart from the CR-1 fix, the production code in the diff is the same as in round 1.
 
 Requirements:
 - tasks/tbb-faults.md acceptance criteria and recorded assumptions
 - docs/testbed-spec.md sections 5 (fault injection), 6 (signals), 7 (tests)
 - docs/QUALITY.md (report contract)
-- AGENTS.md project notes; existing code conventions in api/src (signals, metrics, config)
+- AGENTS.md project notes; existing code conventions in api/src
+- reviews/tbb-faults/fixes.md (claimed fix for CR-1)
 
 Git range:
 - Branch: main
-- HEAD: 51dbd401f3ed942c0048272efb7cf7ad5f9f73f2
-- Base/start: 766978eb144988d8f3dbc13cfa45573206092b50
-- Commits reviewed: 1 (51dbd40)
+- HEAD: c0bf4d729a82d2b1a41ab0fdd01c66f9625e736e
+- Base/start: d602cbd8867bc6b08680838c32f7e63c157b8fd8 (merge-base with origin/main)
+- Commits reviewed: 3 (c719578 implementation, 2d66164 edge-case tests and reports, c0bf4d7 fix)
+- Uncommitted changes: none at review time
 
-Summary: 0 P0, 0 P1, 0 P2, 1 P3
+Summary: 0 P0, 0 P1, 0 P2, 0 P3 open (CR-1 from round 1 resolved)
 
 ## What was checked
 
-- Settings: `FAULT_ERROR_RATE` (0-1), `FAULT_LATENCY_MS`, `FAULT_LATENCY_JITTER_MS`, `FAULT_SLOW_QUERY_MS` (integers >= 0), `FAULT_ROUTES` (`all`/`resolve`), all default off; empty = default. Invalid values throw `ConfigError` naming the setting from `loadConfig`, which `serve`, `migrate` and `seed` call; the CLI entrypoint turns it into a stderr message, a JSON `startup failed` line and exit code 1 (cli.ts:180-186; covered by the new cli.test.ts cases for each setting).
-- Error fault: decided in a global `onRequest` hook (app.ts:209-223), i.e. before body parsing and before any handler or database work; answers `500 {"error":"injected_fault","message":...}` (message per recorded assumption). Not applied to `/healthz`, `/readyz`, `/version`, `/metrics`, unmatched 404s, 405s or preflights (route allow-list in faults.ts plus the method check at app.ts:212-213). Injected errors do not count into `shortlinks_redirects_total`, matching section 6.
-- Latency: fixed part plus uniform 0..jitter per request, before handling; counted and marked only when the delay is > 0.
-- Slow query: `pg_sleep($2 / 1000.0)` in the same resolve statement as an uncorrelated one-time filter (links.ts:118-119), so the time lands in the `resolve` database span and `shortlinks_db_query_duration_seconds{query="resolve"}`; `insert_hit` and other queries unaffected; applies to unknown slugs too (assumption recorded, tested).
-- `FAULT_ROUTES=resolve`: only `/r/{slug}` gets error/latency (faults.ts:20-23); the API is untouched.
-- Signals: `shortlinks_faults_active{fault=error_rate|latency_ms|latency_jitter_ms|slow_query_ms}` set to the configured values; `shortlinks_faults_injected_total{fault=error|latency|slow_query}` incremented per injection; span attribute `testbed.fault` and log field `fault` set (comma-joined when several, per recorded assumption); 5xx sets span status error and log level `error` through the existing `finishSignals`. Startup log includes the fault settings; no secrets added.
-- Security: parameterized SQL only (`$2` is a validated integer); no new input reaches queries, paths or HTML; error body leaks nothing.
-- Tests (faults.test.ts): each switch per section 7 (error rate 1 -> 500 + counter + no DB effect; rate 0.5 statistical; latency and jitter; slow query in the histogram and as a DB span; `FAULT_ROUTES=resolve`; health/metrics/version/readyz never affected), parsing of valid and invalid values, and the CLI exit code per setting. Assertions check behavior (HTTP, metrics text, spans, log lines, DB state), not internals.
+- CR-1 fix (c0bf4d7): `latencyFor` (api/src/faults.ts:32-35) now returns `Math.min(latencyMs + random() * jitter, MAX_LATENCY_MS)` with `MAX_LATENCY_MS = 2_147_483_647`. With this cap, the value passed to `setTimeout` at app.ts:217 can never exceed Node's limit, so a valid configuration can no longer collapse to 1 ms. Below the cap, behavior is unchanged (fixed part plus uniform 0..jitter). Validation of each setting is unchanged (config.ts:58-75). `delay > 0` still controls whether the latency fault is counted and marked, so the counter and `testbed.fault` match the actual wait.
+- The regression test "latencyFor caps latency + jitter at the setTimeout maximum" (faults-edge.test.ts:52-56) checks the cap and that a value below the cap is unchanged. The HTTP-level test "FAULT_LATENCY_MS at the maximum plus jitter still delays the request" (faults-edge.test.ts:212-215) checks the request-level behavior.
+- Edge-case tests in faults-edge.test.ts: whitespace and empty values fall back to the defaults; the ms bounds are inclusive at the upper limit and reject one more; decimal spellings of the rate are accepted and signed or malformed ones rejected; migrate and seed reject an invalid FAULT_* before touching the database (per the recorded assumption); HEAD requests on GET routes are faulted while /healthz and /version are not; the injected error comes before body parsing; the server span status is error and there is no DB span, no slow query and no redirect counting on an injected error; an unknown slug on /r gets the injected 500; `FAULT_ROUTES=resolve` with a slow query; per-request isolation of fault marks under concurrency. The assertions check observable behavior (HTTP, metrics, spans, log lines, DB state).
+- The round 1 checks of the rest of the diff still hold, since that production code is unchanged: setting parsing and exit code 1, the error and latency hook, the slow query inside the resolve statement, the route allow-list, the signals (`shortlinks_faults_active`, `shortlinks_faults_injected_total`, `testbed.fault`, log `fault`), the startup log, and parameterized SQL.
+- Tests run: `cd api && npx vitest run test/faults.test.ts test/faults-edge.test.ts` -> 2 files, 40 tests passed (3.4 s).
 
 ## P0 Critical
 
@@ -45,12 +44,12 @@ None.
 
 ## P3 Low
 
-- [ ] **CR-1 | Latency plus jitter can exceed the setTimeout maximum and collapse to ~1 ms**
-    - File: `api/src/faults.ts:26-28`, `api/src/app.ts:214-217`
+- [x] **CR-1 | Latency plus jitter can exceed the setTimeout maximum and collapse to ~1 ms** (round 1), resolved in c0bf4d7
+    - File: `api/src/faults.ts:26-35`
     - Category: Correctness
-    - Problem: each ms setting is validated individually up to 2147483647 (config.ts:58), but `latencyFor` returns `latencyMs + random() * latencyJitterMs`, which can exceed 2147483647 for a valid combination (e.g. `FAULT_LATENCY_MS=2147483000`, `FAULT_LATENCY_JITTER_MS=100000`). Node then replaces the delay with 1 ms (TimeoutOverflowWarning), so the request is barely delayed while `shortlinks_faults_injected_total{fault="latency"}` and `testbed.fault` still report a latency injection.
-    - Why it matters: an accepted configuration silently does the opposite of what it says. Only relevant for absurd values, hence P3.
-    - Suggested fix: clamp the computed delay to 2147483647 in `latencyFor`, or reject at startup a `FAULT_LATENCY_MS + FAULT_LATENCY_JITTER_MS` sum above that bound (ConfigError naming the settings).
+    - Status: Resolved. The computed delay is now capped at 2147483647 ms. A deterministic unit regression test (faults-edge.test.ts:52-56) and an HTTP-level test (faults-edge.test.ts:212-215) cover it, and both pass.
+
+No new findings.
 
 ## Review conclusion
 

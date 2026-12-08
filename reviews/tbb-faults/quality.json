@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "task": "tbb-faults",
+  "reviewed_revision": "c0bf4d729a82d2b1a41ab0fdd01c66f9625e736e",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-faults/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-faults/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tbb-faults/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "latency + jitter could exceed the setTimeout maximum and collapse to 1 ms; latencyFor now caps at MAX_LATENCY_MS (c0bf4d7)"},
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "fixed",
+     "note": "same defect as CR-1; regression tests in api/test/faults-edge.test.ts pass"}
+  ],
+  "validation": [
+    {"command": "cd api && npx vitest run test/faults.test.ts test/faults-edge.test.ts test/config.test.ts test/cli.test.ts", "result": "pass"},
+    {"command": "npm run coverage -w api", "result": "pass"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}
