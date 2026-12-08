@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(sh .taskcheck)",
+      "Bash(sh scripts/:*)",
+      "Bash(bash scripts/:*)",
+      "Bash(git:*)",
+      "Bash(make:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(diff:*)",
+      "Bash(mkdir:*)",
+      "Bash(timeout:*)",
+      "Bash(sed:*)",
+      "Bash(sort:*)",
+      "Bash(curl:*)",
+      "Bash(docker:*)",
+      "Bash(podman:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(node:*)",
+      "Bash(podman-compose:*)",
+      "Bash(docker-compose:*)",
+      "Agent",
+      "Task",
+      "Skill"
+    ],
+    "deny": [
+      "Bash(git push:*)"
+    ]
+  }
+}
