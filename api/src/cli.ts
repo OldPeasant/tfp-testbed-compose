@@ -2,11 +2,14 @@
 // The `shortlinks` CLI: entrypoint of the API image (SPEC.md "Commands").
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import type { DestinationStream } from "pino";
 import { buildApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, type Config } from "./config.js";
 import { createPool } from "./db.js";
+import { createLogger, errorFields, type Logger } from "./log.js";
 import { migrate } from "./migrate.js";
 import { SeedRefused, seedIfEmpty, seedReset } from "./seed.js";
+import { initTracing, shutdownTracing } from "./telemetry.js";
 
 const USAGE = "usage: shortlinks <serve|migrate|seed [--if-empty|--reset]>";
 
@@ -20,12 +23,35 @@ export function parsePort(value: string | undefined): number {
   return port;
 }
 
-async function serve(env: NodeJS.ProcessEnv): Promise<number> {
+/** The effective settings logged at startup. Never DATABASE_URL or other secrets. */
+export function startupSettings(config: Config, port: number): Record<string, unknown> {
+  return {
+    APP_ENV: config.appEnv,
+    APP_VERSION: config.version,
+    APP_COMMIT: config.commit,
+    TESTBED_PROJECT: config.project,
+    BASE_URL: config.baseUrl,
+    PORT: port,
+    LOG_LEVEL: config.logLevel,
+    CORS_ORIGINS: config.corsOrigins.join(","),
+    OTEL_EXPORTER_OTLP_ENDPOINT: config.otelEndpoint ?? "",
+  };
+}
+
+async function serve(env: NodeJS.ProcessEnv, logs?: DestinationStream): Promise<number> {
   const port = parsePort(env.PORT);
-  const app = buildApp({ config: loadConfig(env) });
+  const config = loadConfig(env);
+  const logger = createLogger(config, logs);
+  initTracing(config);
+  const app = buildApp({ config, logger });
   await app.listen({ port, host: "0.0.0.0" });
+  logger.info({ settings: startupSettings(config, port) }, "started");
   const stop = (): void => {
-    void app.close().then(() => process.exit(0));
+    void app
+      .close()
+      .then(() => shutdownTracing())
+      .catch((err: unknown) => logger.error(errorFields(err), "shutdown failed"))
+      .then(() => process.exit(0));
   };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
@@ -45,10 +71,12 @@ function requireDatabaseUrl(env: NodeJS.ProcessEnv): string {
   return url;
 }
 
-async function runMigrate(env: NodeJS.ProcessEnv): Promise<number> {
+async function runMigrate(env: NodeJS.ProcessEnv, logs?: DestinationStream): Promise<number> {
+  const logger = createLogger(loadConfig(env), logs);
   const pool = createPool(requireDatabaseUrl(env));
   try {
     const applied = await migrate(pool);
+    logger.info({ applied }, "migrate");
     say(applied.length === 0 ? "migrate: up to date" : `migrate: applied ${applied.join(", ")}`);
     return 0;
   } finally {
@@ -56,7 +84,7 @@ async function runMigrate(env: NodeJS.ProcessEnv): Promise<number> {
   }
 }
 
-async function runSeed(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
+async function runSeed(args: string[], env: NodeJS.ProcessEnv, logs?: DestinationStream): Promise<number> {
   const mode = args.length === 1 ? args[0] : undefined;
   if (mode !== "--if-empty" && mode !== "--reset") {
     process.stderr.write(`${USAGE}\n`);
@@ -68,13 +96,17 @@ async function runSeed(args: string[], env: NodeJS.ProcessEnv): Promise<number> 
     say(`seed --reset refused: APP_ENV is ${JSON.stringify(config.appEnv)}, not "dev"`);
     return 2;
   }
+  const logger: Logger = createLogger(config, logs);
   const pool = createPool(requireDatabaseUrl(env));
   try {
     if (mode === "--reset") {
       await seedReset(pool, config.appEnv);
+      logger.info({ mode: "reset", loaded: true }, "seed");
       say("seed: reset to the baseline");
     } else {
-      say((await seedIfEmpty(pool)) ? "seed: baseline loaded" : "seed: links not empty, nothing to do");
+      const loaded = await seedIfEmpty(pool);
+      logger.info({ mode: "if-empty", loaded }, "seed");
+      say(loaded ? "seed: baseline loaded" : "seed: links not empty, nothing to do");
     }
     return 0;
   } catch (err) {
@@ -89,18 +121,32 @@ async function runSeed(args: string[], env: NodeJS.ProcessEnv): Promise<number> 
 }
 
 /** Runs one CLI command and returns its exit code. */
-export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function main(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  /** Where JSON log lines go; default stdout. */
+  logs?: DestinationStream,
+): Promise<number> {
   const [command] = argv;
   switch (command) {
     case "serve":
-      return serve(env);
+      return serve(env, logs);
     case "migrate":
-      return runMigrate(env);
+      return runMigrate(env, logs);
     case "seed":
-      return runSeed(argv.slice(1), env);
+      return runSeed(argv.slice(1), env, logs);
     default:
       process.stderr.write(`${USAGE}\n`);
       return 2;
+  }
+}
+
+/** A logger for a fatal error; falls back to defaults when the settings themselves are invalid. */
+function fatalLogger(): Logger {
+  try {
+    return createLogger(loadConfig(process.env));
+  } catch {
+    return createLogger(loadConfig({ ...process.env, LOG_LEVEL: "info" }));
   }
 }
 
@@ -119,6 +165,7 @@ if (isEntrypoint()) {
     (code) => process.exit(code),
     (err: unknown) => {
       process.stderr.write(`shortlinks: ${err instanceof Error ? err.message : String(err)}\n`);
+      fatalLogger().error(errorFields(err), "startup failed");
       process.exit(1);
     },
   );

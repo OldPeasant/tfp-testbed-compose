@@ -1,7 +1,11 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Span } from "@opentelemetry/api";
 import type pg from "pg";
 import { loadConfig, type Config } from "./config.js";
-import { createPool } from "./db.js";
+import { createPool, setQueryObserver, type QueryObserver } from "./db.js";
+import { createLogger, errorFields, type Logger } from "./log.js";
+import { createMetrics, routeTemplate, UNOBSERVED_ROUTES, type Metrics } from "./metrics.js";
+import { recordError, traceFields, tracer } from "./telemetry.js";
 import {
   generateSlug,
   getLink,
@@ -20,6 +24,16 @@ export interface AppOptions {
   config?: Config;
   /** Database pool; without it one is created from `config.databaseUrl` (and closed with the app). */
   pool?: pg.Pool;
+  /** JSON logger; default: stdout (testbed-spec section 6). */
+  logger?: Logger;
+  /** Prometheus metrics; default: a fresh registry. */
+  metrics?: Metrics;
+}
+
+/** Per-request signal state: the server span and the route template. */
+interface RequestSignals {
+  span: Span;
+  route: string;
 }
 
 /** An API error: `{"error": code, "message": message}` with the status (testbed-spec section 2). */
@@ -47,6 +61,7 @@ const ROUTES: Record<string, string[]> = {
   "/healthz": ["GET"],
   "/readyz": ["GET"],
   "/version": ["GET"],
+  "/metrics": ["GET"],
 };
 
 /** Body parser errors that mean "the body is not a JSON object" (no url in it): 400 invalid_url. */
@@ -62,6 +77,11 @@ const BODY_SHAPE_ERRORS = new Set([
  */
 function locationFor(url: string): string {
   return /^[\x21-\x7e]*$/.test(url) ? url : new URL(url).href;
+}
+
+/** The request path without the query string. */
+function pathOf(request: FastifyRequest): string {
+  return request.url.split("?")[0] ?? request.url;
 }
 
 const DEFAULT_LIMIT = 20;
@@ -86,7 +106,9 @@ function invalidPaging(): ApiError {
  */
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const config = options.config ?? loadConfig();
-  // Logging (pino, JSON on stdout) is configured by tbb-signals; off until then.
+  const logger = options.logger ?? createLogger(config);
+  const metrics = options.metrics ?? createMetrics(config);
+  // Fastify's own logger stays off: the request and error lines below are the contract's.
   const app = Fastify({
     logger: false,
     // Path parameters are slugs (at most 32 characters), but an over-long one must still be routed, so
@@ -106,6 +128,73 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       const status = typeof err.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
       void sendError(reply, status, "bad_request", err.message);
     },
+  });
+
+  // Signals (testbed-spec section 6): a server span per request, the request log line and the HTTP
+  // metrics. Registered before every route and hook, so they cover 404, 405 and preflight answers too.
+  const signals = new WeakMap<FastifyRequest, RequestSignals>();
+  app.addHook("onRequest", (request, _reply, done) => {
+    const route = routeTemplate(request.routeOptions.url);
+    const matched = route !== "unmatched";
+    const parent = propagation.extract(ROOT_CONTEXT, request.headers);
+    const span = tracer().startSpan(
+      matched ? `${request.method} ${route}` : request.method,
+      {
+        kind: SpanKind.SERVER,
+        attributes: {
+          "http.request.method": request.method,
+          "url.path": pathOf(request),
+          "url.scheme": request.protocol,
+          ...(matched ? { "http.route": route } : {}),
+        },
+      },
+      parent,
+    );
+    signals.set(request, { span, route });
+    context.with(trace.setSpan(parent, span), done);
+  });
+  // Handlers run inside the request's span context (body parsing may have left it), so database and
+  // `link.resolve` spans are its children and log lines carry its ids.
+  app.addHook("onRoute", (route) => {
+    const handler = route.handler;
+    route.handler = function (this: FastifyInstance, request, reply) {
+      const state = signals.get(request);
+      if (state === undefined) return handler.call(this, request, reply);
+      return context.with(trace.setSpan(context.active(), state.span), () => handler.call(this, request, reply));
+    };
+  });
+  app.addHook("onResponse", async (request, reply) => {
+    const state = signals.get(request);
+    if (state === undefined) return;
+    const status = reply.statusCode;
+    state.span.setAttribute("http.response.status_code", status);
+    if (status >= 500) state.span.setStatus({ code: SpanStatusCode.ERROR });
+    state.span.end();
+    if (UNOBSERVED_ROUTES.has(state.route)) return;
+    const durationMs = reply.elapsedTime;
+    metrics.observeRequest(request.method, state.route, status, durationMs / 1000);
+    logger[status >= 500 ? "error" : "info"](
+      {
+        ...traceFields(state.span),
+        method: request.method,
+        route: state.route,
+        path: pathOf(request),
+        status,
+        duration_ms: Math.round(durationMs * 1000) / 1000,
+      },
+      "request",
+    );
+  });
+  app.addHook("onRequestAbort", async (request) => {
+    signals.get(request)?.span.end();
+  });
+
+  // Database time per logical query. The observer is process-wide: the latest app owns it, and
+  // closing it hands it back to the previous one (tests build several apps in one process).
+  const observeQuery: QueryObserver = (name, seconds) => metrics.dbQueryDuration.observe({ query: name }, seconds);
+  const previousObserver = setQueryObserver(observeQuery);
+  app.addHook("onClose", async () => {
+    setQueryObserver(previousObserver, observeQuery);
   });
 
   let pool = options.pool;
@@ -148,7 +237,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     if (typeof e.statusCode === "number" && e.statusCode >= 400 && e.statusCode < 500) {
       return sendError(reply, e.statusCode, "bad_request", e.message ?? "bad request");
     }
-    // Unhandled errors are logged by tbb-signals (onError hook).
+    const span = signals.get(request)?.span;
+    if (span !== undefined) recordError(span, err);
+    logger.error({ ...traceFields(span), ...errorFields(err) }, "unhandled error");
     return sendError(reply, 500, "internal_error", "internal error");
   });
 
@@ -196,7 +287,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     }
   });
 
-  app.get("/version", () => ({
+  app.get("/metrics", async (_request, reply) =>
+    reply.type(metrics.registry.contentType).send(await metrics.registry.metrics()),
+  );
+
+  app.get("/version",() => ({
     version: config.version,
     commit: config.commit,
     env: config.appEnv,
@@ -230,6 +325,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       }
       if (!row) throw new Error("could not generate a free slug");
     }
+    metrics.linksCreated.inc();
     return reply
       .code(201)
       .header("location", `/api/links/${row.slug}`)
@@ -270,6 +366,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       return Array.isArray(v) ? v[0] : v;
     };
     const url = await resolveAndRecordHit(db(), slug, header("user-agent"), header("referer"));
+    metrics.redirects.inc({ result: url === null ? "not_found" : "found" });
     if (url === null) throw new ApiError(404, "not_found", `no link ${slug}`);
     return reply.code(302).header("location", locationFor(url)).send();
   });

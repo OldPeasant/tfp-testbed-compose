@@ -1,7 +1,8 @@
 // Link storage and the rules of testbed-spec section 2 that don't depend on HTTP.
 import { randomInt } from "node:crypto";
 import type pg from "pg";
-import { timedQuery, type Queryable } from "./db.js";
+import { timedQuery, tracedQuery, type Queryable } from "./db.js";
+import { withSpan } from "./telemetry.js";
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,31}$/;
 export const RESERVED_PREFIX = "seed-";
@@ -120,37 +121,42 @@ export async function resolveAndRecordHit(
   userAgent: string | undefined,
   referrer: string | undefined,
 ): Promise<string | null> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  // Internal span around the lookup and the hit insert (testbed-spec section 6).
+  return withSpan("link.resolve", async (span) => {
+    span.setAttribute("link.slug", slug);
+    const client = await pool.connect();
     try {
-      // now() is the transaction time: links.last_hit_at and hits.at get the same value.
-      const found = await timedQuery<{ id: number; url: string }>(
-        client,
-        "resolve",
-        "UPDATE links SET hits = hits + 1, last_hit_at = now() WHERE slug = $1 RETURNING id, url",
-        [slug],
-      );
-      const link = found.rows[0];
-      if (link === undefined) {
-        await client.query("ROLLBACK");
-        return null;
+      await tracedQuery(client, "BEGIN");
+      try {
+        // now() is the transaction time: links.last_hit_at and hits.at get the same value.
+        const found = await timedQuery<{ id: number; url: string }>(
+          client,
+          "resolve",
+          "UPDATE links SET hits = hits + 1, last_hit_at = now() WHERE slug = $1 RETURNING id, url",
+          [slug],
+        );
+        const link = found.rows[0];
+        span.setAttribute("link.found", link !== undefined);
+        if (link === undefined) {
+          await tracedQuery(client, "ROLLBACK");
+          return null;
+        }
+        await timedQuery(
+          client,
+          "insert_hit",
+          "INSERT INTO hits (link_id, at, user_agent, referrer) VALUES ($1, now(), $2, $3)",
+          [link.id, truncate(userAgent), truncate(referrer)],
+        );
+        await tracedQuery(client, "COMMIT");
+        return link.url;
+      } catch (err) {
+        await tracedQuery(client, "ROLLBACK").catch(() => undefined);
+        throw err;
       }
-      await timedQuery(
-        client,
-        "insert_hit",
-        "INSERT INTO hits (link_id, at, user_agent, referrer) VALUES ($1, now(), $2, $3)",
-        [link.id, truncate(userAgent), truncate(referrer)],
-      );
-      await client.query("COMMIT");
-      return link.url;
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw err;
+    } finally {
+      client.release();
     }
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export interface LinkStats {

@@ -1,7 +1,7 @@
 // Settings of testbed-spec section 6 used by tbb-api (src/config.ts).
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { loadConfig } from "../src/config.js";
+import { ConfigError, loadConfig } from "../src/config.js";
 
 describe("loadConfig", () => {
   it("defaults: no database, BASE_URL from the default port, no CORS origins, unknown version", () => {
@@ -13,7 +13,24 @@ describe("loadConfig", () => {
       version: "unknown",
       commit: "unknown",
       project: "b",
+      logLevel: "info",
+      otelEndpoint: undefined,
     });
+  });
+
+  it("LOG_LEVEL: debug, info, warn, error (any case); anything else is a ConfigError naming it", () => {
+    for (const level of ["debug", "info", "warn", "error"]) expect(loadConfig({ LOG_LEVEL: level }).logLevel).toBe(level);
+    expect(loadConfig({ LOG_LEVEL: "WARN" }).logLevel).toBe("warn");
+    expect(loadConfig({ LOG_LEVEL: "" }).logLevel).toBe("info");
+    for (const bad of ["trace", "fatal", "verbose", "1"]) {
+      expect(() => loadConfig({ LOG_LEVEL: bad })).toThrow(ConfigError);
+      expect(() => loadConfig({ LOG_LEVEL: bad })).toThrow(/LOG_LEVEL/);
+    }
+  });
+
+  it("OTEL_EXPORTER_OTLP_ENDPOINT: unset or empty means no export", () => {
+    expect(loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "" }).otelEndpoint).toBeUndefined();
+    expect(loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel:4318" }).otelEndpoint).toBe("http://otel:4318");
   });
 
   it("BASE_URL default follows PORT", () => {

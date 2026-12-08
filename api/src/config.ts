@@ -11,6 +11,33 @@ export interface Config {
   version: string;
   commit: string;
   project: string;
+  /** `debug`, `info`, `warn` or `error` (LOG_LEVEL, default `info`). */
+  logLevel: LogLevel;
+  /** OTLP/HTTP endpoint; unset = no trace export. */
+  otelEndpoint: string | undefined;
+}
+
+export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+/** A setting with an invalid value: the service refuses to start (the message names the setting). */
+export class ConfigError extends Error {
+  constructor(
+    readonly setting: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+function parseLogLevel(value: string | undefined): LogLevel {
+  if (value === undefined) return "info";
+  const level = value.toLowerCase();
+  if (!(LOG_LEVELS as readonly string[]).includes(level)) {
+    throw new ConfigError("LOG_LEVEL", `invalid LOG_LEVEL: ${value} (expected ${LOG_LEVELS.join(", ")})`);
+  }
+  return level as LogLevel;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -26,5 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     version: nonEmpty(env.APP_VERSION) ?? "unknown",
     commit: nonEmpty(env.APP_COMMIT) ?? "unknown",
     project: nonEmpty(env.TESTBED_PROJECT) ?? "b",
+    logLevel: parseLogLevel(nonEmpty(env.LOG_LEVEL)),
+    otelEndpoint: nonEmpty(env.OTEL_EXPORTER_OTLP_ENDPOINT),
   };
 }

@@ -206,7 +206,15 @@ describe("shortlinks CLI process", () => {
     const result = await runCli(["migrate"], { env: { DATABASE_URL: "" } });
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("shortlinks: DATABASE_URL is not set");
-    expect(result.stdout).toBe("");
+    // stdout holds only JSON log lines: here the error line (testbed-spec section 6).
+    const lines = result.stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+      level: "error",
+      msg: "startup failed",
+      service: "shortlinks",
+      error: { type: "Error", message: "DATABASE_URL is not set" },
+    });
   });
 
   it("an unknown command exits 2 with usage", async () => {
