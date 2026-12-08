@@ -12,8 +12,9 @@ lease_until: 2026-12-08T08:50:40Z
 The service as specified in `docs/testbed-spec.md` sections 2-4, with tests.
 
 ## Acceptance criteria
-- [ ] SQL migration creating `links` and `hits` exactly as in section 3; `shortlinks migrate`
+- [x] SQL migration creating `links` and `hits` exactly as in section 3; `shortlinks migrate`
       applies it.
+  - verified (2026-12-08 09:33+0100 by dell26/agent-2): npx vitest run test/seed.test.ts test/cli.test.ts test/db.test.ts in api/ (disposable Postgres via Docker) -> 50 passed; seed.test.ts 'migrate' checks links/hits columns, types, constraints vs spec section 3; cli.test.ts runs 'shortlinks migrate' as a process -> exit 0, tables present
 - [ ] Every endpoint, rule and error code of section 2 including CORS, with API tests for each
       (paging limits, reserved `seed-` slugs, unknown path 404, wrong method 405, resolve records a
       hit in one transaction).
