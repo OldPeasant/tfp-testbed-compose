@@ -4,29 +4,62 @@ Date: 2026-12-08
 
 Task: tbb-api - Short-links API, migrations and baseline seed
 
-Scope: committed changes of the task, `git diff cc0e80a..HEAD` (commits ccf3c59, ba25cb5). Uncommitted test files possibly added concurrently by the test-writer were not reviewed.
+Scope: second review, on the final code after fixes. Committed changes of the task,
+`git diff 1d3cc59..41f50cc` (merge-base with origin/main .. HEAD), with a focus on the fix commit
+41f50cc (`git diff 6c0a0d1..41f50cc -- api/src`: only `api/src/app.ts` changed). The uncommitted
+changes to `api/test/api.test.ts`, which the test-writer is making at the same time, are not part of the
+reviewed scope. They were only run, and they surfaced CR-6 (see below).
 
 Requirements:
-- tasks/tbb-api.md acceptance criteria and recorded assumptions (`python tasks.py assumptions`)
-- docs/testbed-spec.md sections 2-4 (sections 5/6 checked only for hooks)
+- tasks/tbb-api.md acceptance criteria and the recorded assumptions (Notes section, incl. the new
+  Location assumption from 09:13)
+- docs/testbed-spec.md sections 2-4 (sections 5 and 6 checked only for hooks)
 - SPEC.md, docs/ARCHITECTURE.md, AGENTS.md
-- api/Dockerfile, api/tsconfig.build.json, .dockerignore (integration of migrations directory)
+- previous review (first revision) and reviews/tbb-api/fixes.md
 
 Git range:
 - Branch: main
-- HEAD: ba25cb5fef5f777f9cd64491ab3fb8c2d3b84851
-- Base/start: cc0e80a3113c2f228a5c7132ddecf302741eb36f
-- Commits reviewed: 2
+- HEAD: 41f50ccf4d163b6c3034e0a66f57b5d803a3d879
+- Base/start: 1d3cc59e2c17d0d42de9f35da0cb705d23c83f63 (merge-base with origin/main)
+- Commits reviewed: 4 (674fe0e, db2cc03, 6c0a0d1, 41f50cc)
 
-Commands run (read-only):
-- `git log --oneline cc0e80a..HEAD`, `git diff --stat cc0e80a..HEAD`, `git status --short`
-- read in full: api/src/{app,links,db,config,migrate,seed,cli}.ts, api/migrations/001_links_hits.sql, api/test/helpers.ts, test case lists of api/test/{api,seed,cli,smoke}.test.ts, api/Dockerfile, api/tsconfig.build.json, .dockerignore
-- `grep` in node_modules/fastify/lib/{errors,reply}.js for content-type-parser error codes and `writeHead` handling
-- A runtime probe with `app.inject()` was not permitted in this session; findings CR-1..CR-3 are derived from the code and the Fastify/Node sources and should be confirmed with a test.
+Commands run:
+- `git log --oneline -6`, `git status --short` (api/test/api.test.ts modified, uncommitted: test-writer)
+- `git diff --stat 1d3cc59..HEAD`, `git diff 6c0a0d1 HEAD -- api/src`
+- read in full: api/src/app.ts, api/src/links.ts, api/test/api.test.ts, docs/testbed-spec.md,
+  tasks/tbb-api.md; Fastify 5.12.8 sources `fastify.js` (frameworkErrors call sites, supported
+  methods) and `lib/handle-request.js` (body parsing per method)
+- runtime probe: `npx tsx -e` with `buildApp({config: loadConfig({})}).inject(...)`:
+  `OPTIONS /api/links` + `Content-Type: application/json` + body `{nope` -> `400 invalid_url`;
+  `OPTIONS /api/links` + `application/xml` -> `400 invalid_url`; `TRACE /api/links` -> `404 not_found`
+- `npm test -w api` (with the test-writer's uncommitted tests): 7 files, 202 passed, 3 failed. All 3 failures
+  are new uncommitted tests ("an over-long (101-character) slug on resolve/link/link stats is 404
+  not_found", expected 404, got 414)
+- `npm run typecheck -w api` -> pass; `npx eslint api/src` -> pass
 
-Summary: 0 P0, 0 P1, 1 P2, 2 P3
+Summary: 0 P0, 0 P1, 0 P2, 3 P3 (new: CR-4, CR-5, CR-6). Earlier findings CR-1..CR-3 are resolved.
 
-Verified as correct (no finding): table/column definitions match section 3 exactly (extra indexes allowed); all section 2 endpoints, status codes, error codes, JSON fields, list order, paging bounds, `seed-` reservation, generated 7-char slugs, `short_url`, RFC 3339 ms timestamps, 7-day `hits_by_day` in UTC, `top` ordering; resolve updates `links` and inserts into `hits` in one transaction with header truncation to 256; seed values and insertion order (zero-padded slug ordering = `i` order), `--reset` uses `TRUNCATE ... RESTART IDENTITY` in one transaction and exits 2 unless `APP_ENV=dev`; migrations dir resolves to `api/migrations` from both `api/src` and `api/dist` (rootDir `src`), and the Dockerfile copies `api/migrations`; hooks left for signals (`setQueryObserver`, comments in `buildApp`) and faults; tests exist for each item named in criterion 2 and 3.
+## Earlier findings: verification of the fixes
+
+- [x] **CR-1 (P2) | Location header with invalid characters**: resolved. `locationFor`
+  (`api/src/app.ts:64-66`) sends the stored URL unchanged when it is printable ASCII without spaces
+  (`\x21-\x7e`). Otherwise it sends `new URL(url).href`. `new URL` cannot throw for URLs created via the API,
+  because `isValidUrl` parsed the same string. The stored and returned `url` is unchanged. The assumption is
+  recorded in the task (09:13). Tests `api/test/api.test.ts:340-360` cover non-ASCII, tab, CR/LF and space
+  for create and resolve, including the hit count. An ordinary URL is still sent byte for byte
+  (test at line 332).
+- [x] **CR-2 / TW-1 (P3) | 413 answered as invalid_url**: resolved. Only `BODY_SHAPE_ERRORS`
+  (`app.ts:54-58`) map to `invalid_url`. 413 and `FST_ERR_CTP_INVALID_CONTENT_LENGTH` keep their status with
+  `bad_request`, which matches assumption #2. Tests are at lines 586-605.
+- [x] **CR-3 (P3) | 405 lost to body parsing**: resolved for the 405 routes. The route-level `onRequest`
+  hook (`app.ts:149-157`) answers before the body is parsed. Tests at lines 630-643 cover PUT, PATCH and
+  DELETE with a malformed JSON body. The same root cause remains on OPTIONS routes (CR-4).
+- [x] **TW-2 | frameworkErrors bypassed the contract error body**: resolved. `frameworkErrors`
+  (`app.ts:94-98`) answers with `{error: bad_request, message}`, JSON with charset and CORS headers.
+  `applyCors` is idempotent: `reply.header` overwrites, so the headers are not duplicated if onSend also
+  runs. Tests are at lines 573-583.
+- No regressions found in the fix commit. The CORS refactor does not change behavior, and the existing 405,
+  CORS-on-405 and body-shape tests still pass.
 
 ## P0 Critical
 
@@ -38,29 +71,56 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | URLs accepted by POST can make every resolve of that link fail (Location header with invalid characters)**
-    - File: `api/src/links.ts:42` (`isValidUrl`), `api/src/app.ts:223` (resolve sets `location`)
-    - Category: Correctness
-    - Problem: `isValidUrl` checks the raw string with `new URL(value)`, but the WHATWG parser silently strips ASCII tab/CR/LF and accepts non-ASCII characters (it percent-encodes them in `href`). The raw, unnormalized string is stored and later sent as `Location`. Node's header validation (`/[^\t\x20-\x7e\x80-\xff]/`) rejects CR/LF and any character above U+00FF, so e.g. `https://example.com/日本` or a URL containing `\r\n` is accepted with 201, but `res.writeHead` throws `ERR_INVALID_CHAR` on `GET /r/{slug}` (Fastify `safeWriteHead` rethrows, reply.js:586-596). By then the hit has already been committed, so each attempt counts a hit without redirecting.
-    - Why it matters: resolve is the hot path; a link created through the public API turns into a permanently failing redirect (500 or a broken response) and inflates `hits`. Header injection itself is blocked by Node, but only by failing the request.
-    - Suggested fix: either reject URLs containing characters outside printable ASCII / any control characters with `400 invalid_url`, or send a percent-encoded `Location` (e.g. `new URL(url).href`) while keeping the stored `url` as given. Record the choice with `assume` (the contract does not define IRIs) and add a test for a non-ASCII and a CR/LF URL covering create + resolve.
+None.
 
 ## P3 Low
 
-- [ ] **CR-2 | 413 "body too large" is answered as 400 invalid_url, contradicting the recorded assumption**
-    - File: `api/src/app.ts:105-108`
+- [ ] **CR-4 | OPTIONS (preflight) with a body is answered with 400 invalid_url instead of 204**
+    - File: `api/src/app.ts:133-136` together with the OPTIONS routes at `api/src/app.ts:158-164`
     - Category: Correctness
-    - Problem: The error handler maps every error whose code starts with `FST_ERR_CTP_` to `400 invalid_url`. Fastify's `FST_ERR_CTP_BODY_TOO_LARGE` (413) and `FST_ERR_CTP_INVALID_CONTENT_LENGTH` also carry that prefix (node_modules/fastify/lib/errors.js:105-121), so they never reach the "other 4xx keep their status with `bad_request`" branch that task assumption #2 explicitly names for 413.
-    - Why it matters: the behavior differs from the documented assumption that humans review, and a >1 MiB body gets a misleading status/code.
-    - Suggested fix: map only the body-shape codes (`FST_ERR_CTP_INVALID_MEDIA_TYPE`, `FST_ERR_CTP_EMPTY_JSON_BODY`, `FST_ERR_CTP_INVALID_JSON_BODY`, or check `statusCode === 400/415`) to `invalid_url`, and let 413 fall through; add a test with a body over the limit.
+    - Problem: Fastify 5 parses bodies for OPTIONS (`fastify.js:157-166`, `bodywith` includes
+      `OPTIONS`). The `BODY_SHAPE_ERRORS` mapping applies to all routes, not just `POST /api/links`, so
+      `OPTIONS /api/links` with `Content-Type: application/json` and body `{nope`, or with an
+      unsupported content type, returns `400 invalid_url` (confirmed by the probe above). This is the
+      same root cause as CR-3, which was fixed only for the 405 routes.
+    - Why it matters: `invalid_url` has no meaning for OPTIONS, and assumption #6 says OPTIONS on known
+      paths answers 204. Real browser preflights carry no body, so the practical impact is small.
+    - Suggested fix: apply the `invalid_url` mapping only when `request.method === "POST"` and
+      `request.routeOptions.url === "/api/links"` (let other routes fall through to `bad_request`), or
+      answer OPTIONS in `onRequest` like the 405 routes. Add a test with an OPTIONS request that has a
+      malformed JSON body.
 
-- [ ] **CR-3 | Wrong method with a malformed JSON body answers 400 invalid_url instead of 405**
-    - File: `api/src/app.ts:105-108` together with the 405 routes at `api/src/app.ts:118-125`
+- [ ] **CR-5 | Methods outside ALL_METHODS on a known path answer 404 instead of 405**
+    - File: `api/src/app.ts:51` (`ALL_METHODS`), used at `api/src/app.ts:147`
     - Category: Correctness
-    - Problem: The 405 handlers are regular Fastify routes, so for methods with a body (PUT, PATCH, DELETE) Fastify runs the JSON content-type parser before the handler. `PUT /api/links` with `Content-Type: application/json` and an invalid body fails in parsing, and the generic `FST_ERR_CTP_` mapping returns `400 invalid_url` for a path/method that has no `url` semantics; the spec requires `405 method_not_allowed` for a wrong method on a known path.
-    - Why it matters: small contract deviation from section 2 for an edge case; project (a) will likely answer 405 here, and the two projects are compared.
-    - Suggested fix: limit the `invalid_url` mapping to `POST /api/links` (e.g. check `request.routeOptions.url === "/api/links" && request.method === "POST"`), or answer the 405 routes before body parsing (e.g. an `onRequest` hook / `preParsing`), and add a test case such as `PUT /api/links` with body `{bad`.
+    - Problem: 405 routes are registered only for GET/HEAD/POST/PUT/DELETE/PATCH. Fastify also routes
+      `TRACE` and `QUERY` (`fastify.js:151-166`), so `TRACE /api/links` reaches the not-found handler and
+      answers `404 not_found` (confirmed by the probe above).
+    - Why it matters: Section 2 says "Wrong method on a known path: 405 method_not_allowed". Project (a)
+      (Starlette) answers 405 for any method on a known path, and the two projects are compared. This is
+      an edge case.
+    - Suggested fix: add `TRACE` and `QUERY` to `ALL_METHODS`, or derive the list from Fastify's
+      supported methods (excluding OPTIONS), and extend the 405 test table.
+
+- [ ] **CR-6 | A slug longer than 100 characters answers 414 bad_request instead of 404 not_found**
+    - File: `api/src/app.ts:91-99` (Fastify options: `maxParamLength` left at its default of 100;
+      `frameworkErrors` maps `FST_ERR_MAX_PARAM_LENGTH` to its status 414)
+    - Category: Correctness
+    - Problem: `GET /r/<101 characters>`, `GET /api/links/<101 characters>` and its `/stats` hit
+      Fastify's `maxParamLength` and answer `414 bad_request`. Slugs are at most 32 characters, so such a
+      slug is simply unknown. The contract defines `404 not_found` for these endpoints. This was surfaced
+      by the test-writer's new, uncommitted tests (3 failures in `npm test -w api`: "expected 414 to be
+      404"). Before the fix the answer was also 414, with Fastify's own body, so this is not a regression of
+      the fix. It is a remaining contract gap.
+    - Why it matters: a contract deviation from section 2 on the resolve endpoint. Project (a) answers
+      404. If the test-writer commits the tests unchanged, the suite and `.taskcheck` fail.
+    - Suggested fix: raise `maxParamLength` (e.g. to 2048) so long slugs reach the handlers and get 404.
+      Alternatively, answer `FST_ERR_MAX_PARAM_LENGTH` with `404 not_found` in `frameworkErrors`. Keep the
+      test-writer's tests as the regression tests.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task. (No P0/P1; CR-1 is a resilience issue on the resolve hot path that should be fixed or explicitly assumed; CR-2 and CR-3 are small contract/assumption mismatches.)
+No material issues found. All earlier findings (CR-1, CR-2, CR-3, TW-1, TW-2) are correctly fixed and
+tested, and the fix commit introduces no regressions. The remaining findings CR-4..CR-6 are P3 contract
+edge cases. CR-6 needs a decision before completion, because the test-writer's uncommitted tests currently
+fail on it: fix it, or the parent worker must handle those tests explicitly.

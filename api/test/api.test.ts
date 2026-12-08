@@ -359,6 +359,31 @@ describe("GET /r/{slug} (resolve)", () => {
     expect(res.headers.location).toBe(location);
   });
 
+  // Second test pass on the CR-1 fix (locationFor).
+  it("an internationalized host resolves with its punycode form in Location; the url stays as given", async () => {
+    const created = await create({ url: "https://bücher.example/regal", slug: "idn-host" });
+    expect(created.statusCode).toBe(201);
+    expect(created.json<{ url: string }>().url).toBe("https://bücher.example/regal");
+    const res = await t.app.inject({ method: "GET", url: "/r/idn-host" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("https://xn--bcher-kva.example/regal");
+  });
+
+  it("a URL with a DEL character resolves with 302 and a percent-encoded Location", async () => {
+    expect((await create({ url: "https://example.com/a\x7fb", slug: "del-char" })).statusCode).toBe(201);
+    const res = await t.app.inject({ method: "GET", url: "/r/del-char" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/a%7Fb");
+  });
+
+  it("a printable-ASCII URL is sent unchanged, not normalized (upper-case host, no trailing slash, dot segments)", async () => {
+    const url = "HTTPS://Example.COM/a/../b?q=%7e&x=\"y\"#Frag";
+    expect((await create({ url, slug: "raw-ascii" })).statusCode).toBe(201);
+    const res = await t.app.inject({ method: "GET", url: "/r/raw-ascii" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe(url);
+  });
+
   it("resolves baseline-style seed- links (reserved only for POST)", async () => {
     await insertAt("seed-001", "2026-01-01T01:00:00Z");
     const res = await t.app.inject({ method: "GET", url: "/r/seed-001" });
@@ -593,6 +618,25 @@ describe("error handling", () => {
     expectError(res, 413, "bad_request");
   });
 
+  it("a framework 4xx for a malformed URL gets no Allow-Origin for a disallowed origin, but Vary: Origin", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/api/links/%E0%A4%A", headers: { origin: "http://evil.test" } });
+    expectError(res, 400, "bad_request");
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(String(res.headers.vary)).toContain("Origin");
+  });
+
+  // TW-3 (reviews/tbb-api/tests.md). Section 2: an unknown slug is 404 not_found. A slug longer than
+  // the router's parameter limit (Fastify maxParamLength, 100) cannot exist, so it is just another
+  // unknown slug.
+  const longSlug = "a".repeat(101);
+  it.each([
+    ["resolve", `/r/${longSlug}`],
+    ["link", `/api/links/${longSlug}`],
+    ["link stats", `/api/links/${longSlug}/stats`],
+  ])("an over-long (101-character) slug on %s is 404 not_found", async (_name, url) => {
+    expectError(await t.app.inject({ method: "GET", url }), 404, "not_found");
+  });
+
   it("an invalid content length keeps its status with error bad_request", async () => {
     const res = await t.app.inject({
       method: "POST",
@@ -640,6 +684,46 @@ describe("unknown paths and wrong methods", () => {
     });
     expectError(res, 405, "method_not_allowed");
     expect(res.headers.allow).toContain("GET");
+  });
+
+  // Second test pass on the CR-3 fix: 405 is answered before the body is parsed at all.
+  it("wrong method with an unsupported content type is 405, not 400 invalid_url", async () => {
+    const res = await t.app.inject({
+      method: "PUT",
+      url: "/api/links",
+      headers: { "content-type": "application/xml" },
+      payload: "<url>https://example.com/</url>",
+    });
+    expectError(res, 405, "method_not_allowed");
+  });
+
+  it("wrong method with a body over the size limit is 405, not 413", async () => {
+    const res = await t.app.inject({
+      method: "PATCH",
+      url: "/api/links/x",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ url: "https://example.com/" + "x".repeat(2 * 1024 * 1024) }),
+    });
+    expectError(res, 405, "method_not_allowed");
+  });
+
+  it("405 for a wrong method with a body changes nothing in the database", async () => {
+    const res = await t.app.inject({
+      method: "PUT",
+      url: "/api/links",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ url: "https://example.com/", slug: "not-made" }),
+    });
+    expectError(res, 405, "method_not_allowed");
+    const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM links");
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it("405 Allow lists exactly the route's methods plus HEAD and OPTIONS", async () => {
+    const list = await t.app.inject({ method: "DELETE", url: "/api/links" });
+    expect(String(list.headers.allow).split(", ").sort()).toEqual(["GET", "HEAD", "OPTIONS", "POST"]);
+    const resolve = await t.app.inject({ method: "POST", url: "/r/x" });
+    expect(String(resolve.headers.allow).split(", ").sort()).toEqual(["GET", "HEAD", "OPTIONS"]);
   });
 
   it.each([
