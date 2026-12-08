@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "task": "tbb-scaffold",
+  "reviewed_revision": "a4f8a8b33c21a8649bb65d95cedf1001cc3d04f1",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-scaffold/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-scaffold/review.md"},
+    "fixer": {"status": "not_required", "reason": "no production bugs from test-writer; code-reviewer found only two non-blocking P3 findings, both accepted"}
+  },
+  "fixes_required": false,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P3", "disposition": "accepted",
+     "note": "test Postgres container survives only if the run is SIGKILLed before teardown; it is labelled tfp-testbed-b=test-postgres for manual cleanup, and removing labelled containers automatically would kill concurrent agents' runs"},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "accepted",
+     "note": "ARCHITECTURE.md describes /config.js injection and CI calling scripts/check.sh ahead of time; tasks tbb-web and tbb-ci implement exactly that"}
+  ],
+  "validation": [
+    {"command": "sh .taskcheck", "result": "pass"},
+    {"command": "npm run coverage", "result": "pass"},
+    {"command": "docker build -f api/Dockerfile . && docker build -f web/Dockerfile .", "result": "pass"}
+  ]
+}

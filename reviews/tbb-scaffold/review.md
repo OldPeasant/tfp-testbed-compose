@@ -4,7 +4,7 @@ Date: 2026-12-08
 
 Task: tbb-scaffold - TypeScript workspaces skeleton, check with lint, typecheck and tests against Postgres
 
-Scope: committed task changes 6fa712778a0eb189309bdc065378b5d2345a7181..5b8469f2a336c9cac1c7ea72f32233f65755fd6d (commits 2acf55d, 5b8469f). Uncommitted test-writer changes were left out.
+Scope: committed task changes 6fa712778a0eb189309bdc065378b5d2345a7181..a4f8a8b33c21a8649bb65d95cedf1001cc3d04f1 (commits 2acf55d, 5b8469f, a4f8a8b). First pass covered 2acf55d and 5b8469f; this re-review adds a4f8a8b (test files only: `api/test/cli.test.ts`, `api/test/db.test.ts`, `web/test/mount.test.ts`, plus review/test reports). Production code is unchanged since the first pass.
 
 Requirements:
 - tasks/tbb-scaffold.md acceptance criteria and recorded assumptions
@@ -15,9 +15,9 @@ Requirements:
 
 Git range:
 - Branch: main
-- HEAD: 5b8469f2a336c9cac1c7ea72f32233f65755fd6d
+- HEAD: a4f8a8b33c21a8649bb65d95cedf1001cc3d04f1
 - Base/start: 6fa712778a0eb189309bdc065378b5d2345a7181
-- Commits reviewed: 2
+- Commits reviewed: 3
 
 Summary: 0 P0, 0 P1, 0 P2, 2 P3
 
@@ -60,6 +60,35 @@ Criteria checked:
 
 No secrets or credentials are in the diff (the only password is the throwaway `test` of the
 disposable test container).
+
+### Re-review of a4f8a8b (tests added by the test-writer)
+
+Read the three new test files in full against `api/src/cli.ts`, `api/test/db.ts`, `api/test/setup.ts`,
+`web/src/main.ts`, the existing `web/test/main.test.ts` and both Vitest configs; confirmed with
+`git diff --stat 5b8469f..a4f8a8b` that no production or configuration file changed. Did not re-run the
+suite; the parent reports `sh .taskcheck` passing at a4f8a8b and the test report records 7.5 s.
+
+- Correctness: the `parsePort` cases match the implementation (decimal digits only, 1..65535,
+  default 8080 for unset/empty). Dispatch tests assert exact stderr text and return codes. The
+  subprocess tests run `node --import tsx` directly (no wrapper process), so SIGTERM reaches the CLI
+  itself and exit code 0 really comes from the handler in `serve`; the readiness poll cannot win
+  before the handlers are installed because they are registered in the same continuation as
+  `app.listen`. The symlink test resolves through `realpathSync` as the image symlink does.
+  `db.test.ts` checks per-call isolation, URL credentials/host and `DROP ... WITH (FORCE)` with an
+  open connection (the terminated client has an `error` listener, so no unhandled error).
+  `mount.test.ts` resets modules before the import, so the top-level mount code runs against its stub.
+- Leaks: in-process `serve` captures the SIGTERM/SIGINT handlers instead of installing them on the
+  worker and mocks `process.exit`; both are restored in `afterEach`. Subprocesses have a 20 s SIGKILL
+  guard (below the 30 s test timeout) and are stopped in `finally`; the symlink temp dir is removed
+  in `finally`; every test database is dropped in `finally`. No new container is started (the tests
+  use the run's single Postgres from `setup.ts`). Only on an assertion failure in the in-process
+  `serve` test does its Fastify server stay open until the Vitest worker exits; this is a failure-path
+  only effect and not reported as a finding.
+- Flakiness and speed: `freePort` has the usual small close-then-reuse window, acceptable for a test
+  helper; readiness is polled rather than slept. Five short subprocesses add about 2 s; the check
+  stays well under the 2 min budget.
+
+No new findings.
 
 ## P0 Critical
 
@@ -105,5 +134,5 @@ None.
 
 ## Review conclusion
 
-No material issues found. The two P3 items are optional cleanups and do not block completing the
-task.
+No material issues found. The new tests in a4f8a8b are correct, clean up after themselves and add no
+findings. The two P3 items (CR-1, CR-2) are optional cleanups and do not block completing the task.
