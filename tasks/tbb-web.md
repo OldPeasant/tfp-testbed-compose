@@ -19,8 +19,9 @@ The static frontend of `docs/testbed-spec.md` section 2 "Frontend", served separ
 - [x] `API_BASE_URL` is read at runtime from `/config.js`, written by the `web` container at start
       from its environment, so one image serves every environment.
   - verified (2026-12-08 09:05+0100 by dell26/agent-1): docker build -f web/Dockerfile . (image shortlinks-web:tbb-web); the same image run with API_BASE_URL set to http://localhost:8181 and to http://localhost:8183 -> GET /config.js returns window.__APP_CONFIG__ = { API_BASE_URL: <that value> } with Cache-Control no-store, container log '40-config-js.sh: wrote ...'; index.html loads /config.js before the app bundle; web/test/config-js.test.ts covers escaping, unset and newline
-- [ ] Unit tests (Vitest) for the API client and the view logic (paging, error display); in
+- [x] Unit tests (Vitest) for the API client and the view logic (paging, error display); in
       `.taskcheck`.
+  - verified (2026-12-08 09:17+0100 by dell26/agent-1): sh .taskcheck -> check: ok (lint, typecheck, api 33 passed, web 80 passed in web/test: api.test.ts client, logic.test.ts paging/router/config/format, views.test.ts + views-edge.test.ts paging and error display, config-js.test.ts); npm run coverage -w web -> statements 99.57%, branches 98.5%, lines 100% of web/src
 - [x] Checked in a browser against a locally running API (`shortlinks serve` + Postgres with the
       baseline): list shows `seed-*` links, creating a link works, stats show bars. Say how it was
       checked (screenshot path or the tool used).
