@@ -1,11 +1,14 @@
 // Migrations and the baseline dataset (testbed-spec sections 3 and 4), through the library and the CLI.
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { main } from "../src/cli.js";
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
-import { isMigrated, migrate } from "../src/migrate.js";
+import { isMigrated, migrate, MIGRATIONS_DIR } from "../src/migrate.js";
 import { seedIfEmpty, seedReset, SeedRefused } from "../src/seed.js";
 import { createTestDatabase, type TestDatabase } from "./db.js";
 
@@ -72,6 +75,101 @@ describe("migrate", () => {
     ]);
     const idx = await pool.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE indexname = 'hits_link_at'");
     expect(idx.rows[0]?.indexdef).toContain("ON public.hits USING btree (link_id, at)");
+  });
+});
+
+describe("migrate: failures and concurrency", () => {
+  let db: TestDatabase;
+  let pool: pg.Pool;
+  let dir: string;
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    pool = createPool(db.url);
+    dir = mkdtempSync(join(tmpdir(), "shortlinks-migrations-"));
+  });
+  afterAll(async () => {
+    rmSync(dir, { recursive: true, force: true });
+    await pool.end();
+    await db.drop();
+  });
+
+  it("concurrent runs apply each migration once", async () => {
+    const results = await Promise.all([migrate(pool), migrate(pool), migrate(pool)]);
+    expect(results.flat()).toEqual(["001_links_hits.sql"]);
+    const { rows } = await pool.query("SELECT name FROM schema_migrations");
+    expect(rows).toEqual([{ name: "001_links_hits.sql" }]);
+  });
+
+  it("a failing migration is rolled back, not recorded, and leaves the database not ready", async () => {
+    copyFileSync(join(MIGRATIONS_DIR, "001_links_hits.sql"), join(dir, "001_links_hits.sql"));
+    writeFileSync(join(dir, "002_broken.sql"), "CREATE TABLE half_done (id int);\nSELECT * FROM no_such_table;\n");
+    writeFileSync(join(dir, "README.txt"), "not a migration");
+    await expect(migrate(pool, dir)).rejects.toThrow(/migration 002_broken\.sql failed/);
+    const half = await pool.query<{ t: string | null }>("SELECT to_regclass('public.half_done')::text AS t");
+    expect(half.rows[0]?.t).toBeNull();
+    const { rows } = await pool.query("SELECT name FROM schema_migrations ORDER BY name");
+    expect(rows).toEqual([{ name: "001_links_hits.sql" }]);
+    expect(await isMigrated(pool, dir)).toBe(false);
+    // The advisory lock was released: a later run is not blocked.
+    expect(await migrate(pool)).toEqual([]);
+  });
+
+  it("/readyz is 503 while a migration file is not applied", async () => {
+    // Uses the real app with the default migrations dir: all applied -> 200.
+    const app = buildApp({ config: loadConfig({}), pool });
+    try {
+      expect((await app.inject({ method: "GET", url: "/readyz" })).statusCode).toBe(200);
+      await pool.query("DELETE FROM schema_migrations");
+      expect((await app.inject({ method: "GET", url: "/readyz" })).statusCode).toBe(503);
+    } finally {
+      await pool.query("INSERT INTO schema_migrations (name) VALUES ('001_links_hits.sql')");
+      await app.close();
+    }
+  });
+});
+
+describe("baseline seed: transactions and concurrency", () => {
+  let db: TestDatabase;
+  let pool: pg.Pool;
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    pool = createPool(db.url);
+    await migrate(pool);
+  });
+  afterAll(async () => {
+    await pool.end();
+    await db.drop();
+  });
+
+  it("concurrent --if-empty runs load the baseline exactly once", async () => {
+    const loaded = await Promise.all([seedIfEmpty(pool), seedIfEmpty(pool), seedIfEmpty(pool)]);
+    expect(loaded.filter(Boolean)).toHaveLength(1);
+    expect(await checkValues(pool)).toEqual({ links: 50, sum: 12750, hits: 12750 });
+  });
+
+  it("--reset is one transaction: a failing load keeps the old data", async () => {
+    await pool.query("INSERT INTO links (slug, url) VALUES ('survivor', 'https://e.org')");
+    await pool.query("ALTER TABLE hits ADD CONSTRAINT no_hits CHECK (false) NOT VALID");
+    try {
+      await expect(seedReset(pool, "dev")).rejects.toThrow();
+    } finally {
+      await pool.query("ALTER TABLE hits DROP CONSTRAINT no_hits");
+    }
+    expect(await checkValues(pool)).toEqual({ links: 51, sum: 12750, hits: 12750 });
+    expect((await pool.query("SELECT 1 FROM links WHERE slug = 'survivor'")).rowCount).toBe(1);
+  });
+
+  it("--if-empty is one transaction: a failing load leaves links empty", async () => {
+    await pool.query("TRUNCATE hits, links RESTART IDENTITY");
+    await pool.query("ALTER TABLE hits ADD CONSTRAINT no_hits CHECK (false) NOT VALID");
+    try {
+      await expect(seedIfEmpty(pool)).rejects.toThrow();
+    } finally {
+      await pool.query("ALTER TABLE hits DROP CONSTRAINT no_hits");
+    }
+    expect(await checkValues(pool)).toEqual({ links: 0, sum: null, hits: 0 });
+    expect(await seedIfEmpty(pool)).toBe(true);
+    expect(await checkValues(pool)).toEqual({ links: 50, sum: 12750, hits: 12750 });
   });
 });
 

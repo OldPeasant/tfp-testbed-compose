@@ -111,6 +111,69 @@ describe("POST /api/links", () => {
     expectError(await create({ url: "https://example.com", slug }), 400, "invalid_slug");
   });
 
+  it("slug: null is treated like an absent slug (generated)", async () => {
+    const res = await create({ url: "https://example.com/n", slug: null });
+    expect(res.statusCode).toBe(201);
+    expect(res.json<{ slug: string }>().slug).toMatch(/^[a-z0-9]{7}$/);
+  });
+
+  it.each([
+    ["trailing dash", "abc-"],
+    ["digits only", "123"],
+    ["'seed' without the dash is not reserved", "seedling"],
+    ["'seed-' not at the start is not reserved", "my-seed-1"],
+  ])("accepts a valid slug (%s)", async (_name, slug) => {
+    const res = await create({ url: "https://example.com", slug });
+    expect(res.statusCode).toBe(201);
+    expect(res.json<{ slug: string }>().slug).toBe(slug);
+  });
+
+  it.each([
+    ["empty string", ""],
+    ["whitespace", "   "],
+    ["exactly the reserved prefix", "seed-"],
+    ["contains a slash", "ab/cd"],
+    ["contains a space", "ab cd"],
+  ])("rejects an invalid slug (%s) with 400 invalid_slug", async (_name, slug) => {
+    expectError(await create({ url: "https://example.com", slug }), 400, "invalid_slug");
+  });
+
+  it("validates url before slug: both invalid -> invalid_url", async () => {
+    expectError(await create({ url: "nope", slug: "X" }), 400, "invalid_url");
+  });
+
+  it("rejects a seed- slug without creating anything", async () => {
+    expectError(await create({ url: "https://example.com", slug: "seed-050" }), 400, "invalid_slug");
+    const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM links");
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it.each([
+    ["JSON null", "application/json", "null"],
+    ["JSON string", "application/json", '"https://example.com"'],
+    ["empty JSON body", "application/json", ""],
+    ["plain text", "text/plain", "https://example.com"],
+    ["unsupported content type", "application/xml", "<url>https://example.com</url>"],
+  ])("rejects a body that is not a JSON object (%s) with 400 invalid_url", async (_name, type, payload) => {
+    expectError(
+      await t.app.inject({ method: "POST", url: "/api/links", headers: { "content-type": type }, payload }),
+      400,
+      "invalid_url",
+    );
+  });
+
+  it("does not use the client's slug when url is invalid (nothing stored)", async () => {
+    await create({ url: "ftp://x", slug: "kept-free" });
+    expect((await create({ url: "https://ok.example", slug: "kept-free" })).statusCode).toBe(201);
+  });
+
+  it("created link is readable and listed with the same object", async () => {
+    const created = (await create({ url: "https://example.com/rt", slug: "round-trip" })).json<unknown>();
+    expect((await t.app.inject({ method: "GET", url: "/api/links/round-trip" })).json<unknown>()).toEqual(created);
+    const list = (await t.app.inject({ method: "GET", url: "/api/links" })).json<{ items: unknown[] }>();
+    expect(list.items).toEqual([created]);
+  });
+
   it("rejects a taken slug with 409 slug_taken", async () => {
     expect((await create({ url: "https://a.example", slug: "taken" })).statusCode).toBe(201);
     expectError(await create({ url: "https://b.example", slug: "taken" }), 409, "slug_taken");
@@ -157,7 +220,48 @@ describe("GET /api/links", () => {
     expect(res.json()).toEqual({ items: [], total: 0, limit: 20, offset: 0 });
   });
 
-  it.each(["limit=0", "limit=101", "limit=-1", "limit=abc", "limit=", "limit=1.5", "offset=-1", "offset=x", "offset=", "offset=1e3", "limit=1&limit=2"])(
+  it("accepts explicit defaults and the paging bounds", async () => {
+    await insertAt("only-one", "2026-01-01T00:00:00Z");
+    for (const [q, limit, offset] of [
+      ["limit=20&offset=0", 20, 0],
+      ["limit=1&offset=0", 1, 0],
+      ["limit=100", 100, 0],
+      ["offset=1", 20, 1],
+      ["limit=007", 7, 0],
+      ["offset=999999999999999", 20, 999999999999999],
+    ] as const) {
+      const res = await t.app.inject({ method: "GET", url: `/api/links?${q}` });
+      expect(res.statusCode, q).toBe(200);
+      expect(res.json(), q).toMatchObject({ total: 1, limit, offset });
+    }
+  });
+
+  it("shows hits and last_hit_at of listed links", async () => {
+    await create({ url: "https://example.com/", slug: "hit-me" });
+    await t.app.inject({ method: "GET", url: "/r/hit-me" });
+    const body = (await t.app.inject({ method: "GET", url: "/api/links" })).json<{ items: Array<{ hits: number; last_hit_at: string }> }>();
+    expect(body.items[0]?.hits).toBe(1);
+    expect(body.items[0]?.last_hit_at).toMatch(ISO_MS);
+  });
+
+  it.each([
+    "limit=0",
+    "limit=101",
+    "limit=-1",
+    "limit=abc",
+    "limit=",
+    "limit=1.5",
+    "limit=+5",
+    "limit=%205",
+    "limit=1000000000000000",
+    "offset=-1",
+    "offset=x",
+    "offset=",
+    "offset=1e3",
+    "offset=1000000000000000",
+    "limit=1&limit=2",
+    "limit=10&offset=-5",
+  ])(
     "rejects %s with 400 invalid_paging",
     async (q) => {
       expectError(await t.app.inject({ method: "GET", url: `/api/links?${q}` }), 400, "invalid_paging");
@@ -223,6 +327,28 @@ describe("GET /r/{slug} (resolve)", () => {
     expectError(await t.app.inject({ method: "GET", url: "/r/nope" }), 404, "not_found");
     const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM hits");
     expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it("does not follow or check the target URL (unreachable host still redirects)", async () => {
+    await create({ url: "http://unreachable.invalid:1/x?y=1#z", slug: "dead-end" });
+    const res = await t.app.inject({ method: "GET", url: "/r/dead-end" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("http://unreachable.invalid:1/x?y=1#z");
+  });
+
+  it("resolves baseline-style seed- links (reserved only for POST)", async () => {
+    await insertAt("seed-001", "2026-01-01T01:00:00Z");
+    const res = await t.app.inject({ method: "GET", url: "/r/seed-001" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/seed-001");
+  });
+
+  it("an unknown slug changes no other link's counters", async () => {
+    await create({ url: "https://example.com/", slug: "other" });
+    await t.app.inject({ method: "GET", url: "/r/OTHER" });
+    await t.app.inject({ method: "GET", url: "/r/" });
+    const { rows } = await t.pool.query("SELECT hits, last_hit_at FROM links");
+    expect(rows).toEqual([{ hits: 0, last_hit_at: null }]);
   });
 
   it("records hit and counter together: concurrent resolves keep links.hits = rows in hits", async () => {
@@ -324,6 +450,14 @@ describe("GET /api/stats", () => {
       ["ddd", 1],
     ]);
     expect(body.top[0]?.short_url).toBe(`${BASE_URL}/r/fff`);
+    expect(Object.keys(body.top[0] ?? {}).sort()).toEqual(["created_at", "hits", "last_hit_at", "short_url", "slug", "url"]);
+  });
+
+  it("hits_24h counts resolves made through the API", async () => {
+    await create({ url: "https://example.com/", slug: "fresh" });
+    await t.app.inject({ method: "GET", url: "/r/fresh" });
+    await t.app.inject({ method: "GET", url: "/r/fresh" });
+    expect((await t.app.inject({ method: "GET", url: "/api/stats" })).json()).toMatchObject({ links: 1, hits: 2, hits_24h: 2 });
   });
 
   it("is all zeros on an empty database", async () => {
@@ -377,6 +511,60 @@ describe("health, readiness, version", () => {
     expect(res.json()).toEqual({ version: "3f9c2a1b7d4e", commit: "abc123", env: "qa", project: "b" });
     await app.close();
   });
+
+  it("/version defaults: unknown version/commit/env, project b", async () => {
+    const app = buildApp({ config: loadConfig({}) });
+    const res = await app.inject({ method: "GET", url: "/version" });
+    expect(res.json()).toEqual({ version: "unknown", commit: "unknown", env: "unknown", project: "b" });
+    await app.close();
+  });
+
+  it("/healthz needs no database at all", async () => {
+    const app = buildApp({ config: loadConfig({}) });
+    expect((await app.inject({ method: "GET", url: "/healthz" })).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it.each(["/healthz", "/readyz", "/version", "/api/stats", "/api/links"])(
+    "GET %s answers application/json; charset=utf-8",
+    async (url) => {
+      const res = await t.app.inject({ method: "GET", url });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toBe("application/json; charset=utf-8");
+    },
+  );
+});
+
+describe("error handling", () => {
+  it("an API call without a database answers 500 internal_error", async () => {
+    const app = buildApp({ config: loadConfig({}) });
+    try {
+      expectError(await app.inject({ method: "GET", url: "/api/stats" }), 500, "internal_error");
+    } finally {
+      await app.close();
+    }
+  });
+
+  // BUG TW-2 (reviews/tbb-api/tests.md): fails until malformed URLs get the contract error body.
+  // Section 2: errors always have the body {error, message}; recorded assumption: framework 4xx keep
+  // their status with error bad_request.
+  it("a framework 4xx (malformed percent-encoding in the path) keeps its status with error bad_request", async () => {
+    for (const url of ["/api/links/%E0%A4%A", "/r/%E0%A4%A"]) {
+      expectError(await t.app.inject({ method: "GET", url }), 400, "bad_request");
+    }
+  });
+
+  // BUG TW-1 (reviews/tbb-api/tests.md): fails until app.ts stops mapping FST_ERR_CTP_BODY_TOO_LARGE
+  // to 400 invalid_url. Recorded assumption: framework 4xx such as 413 keep their status, error bad_request.
+  it("a body over the size limit keeps its 413 status with error bad_request (recorded assumption)", async () => {
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/api/links",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ url: "https://example.com/" + "x".repeat(2 * 1024 * 1024) }),
+    });
+    expectError(res, 413, "bad_request");
+  });
 });
 
 describe("unknown paths and wrong methods", () => {
@@ -399,6 +587,18 @@ describe("unknown paths and wrong methods", () => {
     const res = await t.app.inject({ method: method as "GET", url });
     expectError(res, 405, "method_not_allowed");
     expect(res.headers.allow).toContain("GET");
+  });
+
+  it.each([
+    ["POST", "/nope"],
+    ["DELETE", "/api"],
+    ["PUT", "/r"],
+  ])("%s %s (unknown path, any method) -> 404 not_found", async (method, url) => {
+    expectError(await t.app.inject({ method: method as "GET", url }), 404, "not_found");
+  });
+
+  it("wrong method on a known path is 405 even for a slug that does not exist", async () => {
+    expectError(await t.app.inject({ method: "DELETE", url: "/r/does-not-exist" }), 405, "method_not_allowed");
   });
 
   it("405 on /api/links lists GET and POST in Allow", async () => {
@@ -438,6 +638,46 @@ describe("CORS", () => {
     expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
     expect(res.headers["access-control-allow-methods"]).toContain("POST");
     expect(String(res.headers["access-control-allow-headers"]).toLowerCase()).toContain("content-type");
+  });
+
+  it("exposes Location to an allowed origin (the frontend reads it after POST)", async () => {
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/api/links",
+      headers: { origin: "http://web.test" },
+      payload: { url: "https://example.com", slug: "cors-made" },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(String(res.headers["access-control-expose-headers"])).toContain("Location");
+  });
+
+  it("answers CORS on 404 and 405 too", async () => {
+    const notFound = await t.app.inject({ method: "GET", url: "/api/links/none", headers: { origin: "http://web.test" } });
+    expect(notFound.statusCode).toBe(404);
+    expect(notFound.headers["access-control-allow-origin"]).toBe("http://web.test");
+    const wrong = await t.app.inject({ method: "DELETE", url: "/api/links", headers: { origin: "http://web.test" } });
+    expect(wrong.statusCode).toBe(405);
+    expect(wrong.headers["access-control-allow-origin"]).toBe("http://web.test");
+  });
+
+  it("matches origins exactly (no prefix, case or trailing-slash match)", async () => {
+    for (const origin of ["http://web.test.evil", "http://web.test/", "HTTP://WEB.TEST", "https://web.test"]) {
+      const res = await t.app.inject({ method: "GET", url: "/api/stats", headers: { origin } });
+      expect(res.headers["access-control-allow-origin"], origin).toBeUndefined();
+    }
+  });
+
+  it("a preflight from a disallowed origin gets no Allow-Origin", async () => {
+    const res = await t.app.inject({
+      method: "OPTIONS",
+      url: "/api/links",
+      headers: { origin: "http://evil.test", "access-control-request-method": "POST" },
+    });
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("OPTIONS on an unknown path is 404 not_found (recorded assumption)", async () => {
+    expectError(await t.app.inject({ method: "OPTIONS", url: "/nope", headers: { origin: "http://web.test" } }), 404, "not_found");
   });
 
   it("CORS_ORIGINS unset (default): no CORS headers at all", async () => {
