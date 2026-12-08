@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readConfig } from "../src/config.js";
-import { barHeights, formatDateTime, formatDay } from "../src/format.js";
+import { h } from "../src/dom.js";
+import { barHeights, formatCount, formatDate, formatDateTime, formatDay } from "../src/format.js";
 import { PAGE_SIZE, offsetForPage, pageCount, pager } from "../src/paging.js";
 import { listHref, parsePage, parseRoute, statsHref } from "../src/router.js";
 import { week } from "./helpers.js";
@@ -79,6 +80,34 @@ describe("readConfig", () => {
     expect(() => readConfig({ API_BASE_URL: "not a url" })).toThrow(/not a valid URL/);
     expect(() => readConfig({ API_BASE_URL: "javascript:alert(1)" })).toThrow(/http or https/);
   });
+
+  it("refuses whitespace, a non-string value and a non-object config", () => {
+    expect(() => readConfig({ API_BASE_URL: "   " })).toThrow(/API_BASE_URL is not set/);
+    expect(() => readConfig({ API_BASE_URL: 8080 })).toThrow(/API_BASE_URL is not set/);
+    expect(() => readConfig(null)).toThrow(/API_BASE_URL is not set/);
+    expect(() => readConfig("http://localhost:8080")).toThrow(/API_BASE_URL is not set/);
+    expect(() => readConfig({ API_BASE_URL: "ftp://files.test" })).toThrow(/http or https/);
+  });
+});
+
+describe("dom builder", () => {
+  it("skips null, undefined and false attributes and children, and renders true as empty", () => {
+    const el = h("input", { required: true, hidden: false, title: null, name: undefined, maxlength: 32 });
+    expect(el.hasAttribute("required")).toBe(true);
+    expect(el.getAttribute("required")).toBe("");
+    expect(el.hasAttribute("hidden")).toBe(false);
+    expect(el.hasAttribute("title")).toBe(false);
+    expect(el.hasAttribute("name")).toBe(false);
+    expect(el.getAttribute("maxlength")).toBe("32");
+    const p = h("p", {}, "a", null, undefined, false, 0, ["b", null]);
+    expect(p.textContent).toBe("a0b");
+  });
+
+  it("inserts strings as text, never as markup", () => {
+    const p = h("p", {}, "<b>bold</b>");
+    expect(p.querySelector("b")).toBeNull();
+    expect(p.textContent).toBe("<b>bold</b>");
+  });
 });
 
 describe("format", () => {
@@ -89,6 +118,22 @@ describe("format", () => {
 
   it("labels a day of the week", () => {
     expect(formatDay("2026-12-08")).toEqual({ weekday: "Tue", day: "8 Dec" });
+  });
+
+  it("shows an unparseable timestamp as it came", () => {
+    expect(formatDateTime("not-a-date")).toBe("not-a-date");
+    expect(formatDate("not-a-date")).toBe("not-a-date");
+    expect(formatDay("2026-13-45")).toEqual({ weekday: "", day: "2026-13-45" });
+  });
+
+  it("shows a creation date without the time, in UTC", () => {
+    expect(formatDate("2026-01-01T23:59:59.999Z")).toBe("1 Jan 2026");
+    expect(formatDate("2025-12-31T23:59:59.999Z")).toBe("31 Dec 2025");
+  });
+
+  it("groups large counts", () => {
+    expect(formatCount(0)).toBe("0");
+    expect(formatCount(12750)).toBe("12,750");
   });
 
   it("scales bars to the busiest day", () => {

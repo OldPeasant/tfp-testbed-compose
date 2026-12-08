@@ -421,8 +421,9 @@ button:disabled {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* A definite row height, so each bar's percentage height resolves against it. */
+  grid-template-rows: 100%;
   gap: clamp(0.25rem, 1.5vw, 1rem);
-  align-items: end;
   height: 18rem;
   border-bottom: 2px solid var(--ink);
 }
@@ -444,6 +445,7 @@ button:disabled {
 
 .bar-fill {
   display: block;
+  flex: 0 0 auto;
   height: calc(var(--h) * 0.82);
   min-height: 2px;
   background: var(--cobalt);
