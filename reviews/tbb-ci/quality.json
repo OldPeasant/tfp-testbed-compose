@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "task": "tbb-ci",
+  "reviewed_revision": "7fc30da54bccbafbb2ac71b3e8902eea0dc3ae0f",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-ci/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-ci/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tbb-ci/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1 (round 1)", "source": "code-reviewer", "severity": "P2", "disposition": "fixed",
+     "note": "same sha rebuilt/overwritten: build.sh skips tags that exist (docker manifest inspect), build job concurrency per sha"},
+    {"id": "CR-2 (round 1)", "source": "code-reviewer", "severity": "P2", "disposition": "fixed",
+     "note": "no tests for build.sh/scan.sh logic: api/test/ci-scripts.test.ts (52 tests, fake docker on PATH)"},
+    {"id": "CR-3 (round 1)", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "actions pinned by full commit sha"},
+    {"id": "CR-4 (round 1)", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "PUSH=1 with sha from HEAD refuses a dirty working tree"},
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "fixed",
+     "note": "evidence only: final scripts/workflow ran green on GitHub, run 48021878996 (b68e8dda263a, patch-identical production code), recorded as criterion 4"},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "accepted",
+     "note": "any manifest-inspect error is treated as tag missing; worst case is the pre-fix behaviour (rebuild same sha) on a transient registry error, and the push itself would fail on auth/network errors; not worth parsing registry error text"},
+    {"id": "CR-3", "source": "code-reviewer", "severity": "P3", "disposition": "accepted",
+     "note": "artifact not uploaded when scan.sh fails; scan is report-only (SCAN_EXIT_CODE=0, see assumption) so scan.sh only fails when there is no report to upload"},
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "fixed",
+     "note": "stray working-tree mode change discarded (git checkout); committed modes stay 100755"},
+    {"id": "TW-2", "source": "test-writer", "severity": "Low", "disposition": "fixed",
+     "note": "scan.sh keeps the report when Trivy exits non-zero with findings"},
+    {"id": "TW-3", "source": "test-writer", "severity": "Low", "disposition": "fixed",
+     "note": "PUSH must be 0 or 1"},
+    {"id": "TW-4", "source": "test-writer", "severity": "Low", "disposition": "accepted",
+     "note": "same as CR-2 (manifest inspect errors treated as tag missing)"},
+    {"id": "TW-5", "source": "test-writer", "severity": "Low", "disposition": "accepted",
+     "note": "a stale local report from an earlier run may remain when Trivy writes nothing; script exits non-zero, CI always starts from a clean checkout"}
+  ],
+  "validation": [
+    {"command": "npx --prefix api vitest run --root api test/ci-scripts.test.ts", "result": "pass"},
+    {"command": "npm test --workspaces", "result": "pass"},
+    {"command": "npx eslint . && npm run --silent typecheck --workspaces", "result": "pass"},
+    {"command": "GitHub Actions ci on wip/tbb-ci b68e8dda263a: https://github.com/OldPeasant/tfp-testbed-compose/actions/runs/48021878996", "result": "pass"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}
