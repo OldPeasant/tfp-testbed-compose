@@ -22,7 +22,8 @@ The service as specified in `docs/testbed-spec.md` sections 2-4, with tests.
 - [x] `shortlinks seed --if-empty` and `--reset` as in section 4; a test checks the check values
       (50 links, 12750 hits, `top`) and that `--reset` exits 2 unless `APP_ENV=dev`.
   - verified (2026-12-08 09:34+0100 by dell26/agent-2): npx vitest run test/seed.test.ts test/cli.test.ts in api/ -> pass: --if-empty yields 50 links, sum 12750 = 12750 hits, top check; --reset reloads atomically; cli 'seed --reset' exits 2 unless APP_ENV=dev
-- [ ] `sh .taskcheck` passes.
+- [x] `sh .taskcheck` passes.
+  - verified (2026-12-08 09:34+0100 by dell26/agent-2): sh .taskcheck at b893e99+reports -> check: ok (lint, typecheck, api 291/291, web 80/80) in 8.7s
 
 ## Notes
 - Signals (section 6) and faults (section 5) are `tbb-signals` and `tbb-faults`; leave hooks, don't
