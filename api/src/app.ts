@@ -185,16 +185,18 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       "request",
     );
   });
-  app.addHook("onRequestAbort", async (request) => {
+  app.addHook("onRequestAbort", (request, done) => {
     signals.get(request)?.span.end();
+    done();
   });
 
   // Database time per logical query. The observer is process-wide: the latest app owns it, and
   // closing it hands it back to the previous one (tests build several apps in one process).
   const observeQuery: QueryObserver = (name, seconds) => metrics.dbQueryDuration.observe({ query: name }, seconds);
   const previousObserver = setQueryObserver(observeQuery);
-  app.addHook("onClose", async () => {
+  app.addHook("onClose", (_instance, done) => {
     setQueryObserver(previousObserver, observeQuery);
+    done();
   });
 
   let pool = options.pool;
