@@ -1,11 +1,11 @@
 ---
 title: Short-links API, migrations and baseline seed
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [tbb-scaffold]
 touches: [api/src,api/migrations,api/test]
 prio: 1
-lease_until: 2026-12-08T08:50:40Z
+lease_until: 
 ---
 ## Goal
 
@@ -38,3 +38,4 @@ The service as specified in `docs/testbed-spec.md` sections 2-4, with tests.
 - ASSUMPTION (2026-12-08 09:13+0100 by dell26/agent-2): Resolve sends the stored URL unchanged as Location when it is printable ASCII without spaces, else new URL(url).href (percent-encoded), because Node rejects non-ASCII/CR/LF header values. The url field in the API stays exactly as given.
 - ASSUMPTION (2026-12-08 09:20+0100 by dell26/agent-2): A slug path segment over 100 chars on any method answers 404 not_found via Fastify frameworkErrors (before route hooks), so e.g. PUT /r/<101 chars> is 404 not 405. Accepted (CR-7, P3). tbb-signals: requests answered in frameworkErrors bypass route hooks; its request log/metrics must also cover that path (api/src/app.ts frameworkErrors).
 - ASSUMPTION (2026-12-08 09:25+0100 by dell26/agent-2): Supersedes the earlier CR-7 assumption: maxParamLength is 16384, so any slug Node's HTTP parser accepts is routed normally (405 for wrong methods, 204 preflight, hooks run). Only slugs >16384 chars (reachable via app.inject or a raised header limit) hit the frameworkErrors 404 fallback; tbb-signals needn't special-case it.
+- done by dell26/agent-2: `sh scripts/check.sh` passed in 9s on 934e1fc04; criteria verified 4/4
