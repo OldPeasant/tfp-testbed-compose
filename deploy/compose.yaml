@@ -1,0 +1,107 @@
+# One environment (DEV, QA or PROD) of demo project (b); docs/testbed-environments.md section 5.
+# Deploy (normally through TFP's `testbed/deploy b <env> <version>`):
+#   APP_VERSION=<X> APP_COMMIT=<sha> docker compose -p tfp-testbed-b-<env> \
+#     -f deploy/compose.yaml --env-file deploy/<env>.env up -d --wait
+# Order: db (healthy) -> migrate (completed) -> seed --if-empty (completed) -> api (healthy); web.
+# Wiring only: everything environment-specific comes from deploy/<env>.env or the deploy's shell.
+# FAULT_* are interpolated (not env_file:) so the deploy's shell variables override the env file.
+
+x-app-env: &app-env
+  APP_ENV: ${APP_ENV:?set APP_ENV in deploy/<env>.env}
+  APP_VERSION: ${APP_VERSION:?the deploy sets APP_VERSION}
+  APP_COMMIT: ${APP_COMMIT:-unknown}
+  TESTBED_PROJECT: b
+  DATABASE_URL: postgres://shortlinks:shortlinks@db:5432/shortlinks
+  BASE_URL: ${BASE_URL:?set BASE_URL in deploy/<env>.env}
+  PORT: "8080"
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+  FAULT_ERROR_RATE: ${FAULT_ERROR_RATE:-0}
+  FAULT_LATENCY_MS: ${FAULT_LATENCY_MS:-0}
+  FAULT_LATENCY_JITTER_MS: ${FAULT_LATENCY_JITTER_MS:-0}
+  FAULT_SLOW_QUERY_MS: ${FAULT_SLOW_QUERY_MS:-0}
+  FAULT_ROUTES: ${FAULT_ROUTES:-all}
+
+x-api-image: &api-image ${IMAGE_REGISTRY:-localhost:5001}/tfp-testbed-b/api:${APP_VERSION:?the deploy sets APP_VERSION}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: shortlinks
+      POSTGRES_PASSWORD: shortlinks
+      POSTGRES_DB: shortlinks
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:?set DB_PORT in deploy/<env>.env}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shortlinks -d shortlinks"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    image: *api-image
+    command: ["migrate"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  seed:
+    image: *api-image
+    command: ["seed", "--if-empty"]
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    image: *api-image
+    command: ["serve"]
+    environment:
+      <<: *app-env
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    ports:
+      - "127.0.0.1:${API_PORT:?set API_PORT in deploy/<env>.env}:8080"
+    networks:
+      - default
+      - tfp-testbed-obs
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  web:
+    image: ${IMAGE_REGISTRY:-localhost:5001}/tfp-testbed-b/web:${APP_VERSION:?the deploy sets APP_VERSION}
+    environment:
+      API_BASE_URL: ${API_BASE_URL:?set API_BASE_URL in deploy/<env>.env}
+    ports:
+      - "127.0.0.1:${WEB_PORT:?set WEB_PORT in deploy/<env>.env}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/config.js"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  db-data:
+
+networks:
+  # Declared explicitly: podman-compose fails with "missing networks: default" otherwise
+  # (environments.md section 2).
+  default: {}
+  # The shared observability stack (compose project tfp-testbed-obs), started by tb-harness.
+  tfp-testbed-obs:
+    external: true
