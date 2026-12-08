@@ -17,8 +17,9 @@ have something to find.
       `FAULT_ROUTES` with exactly the effects of `docs/testbed-spec.md` section 5; invalid values
       stop startup with exit code 1.
   - verified (2026-12-08 10:10+0100 by dell26/agent-2): cd api && npx vitest run test/faults.test.ts test/faults-edge.test.ts test/config.test.ts test/cli.test.ts -> 93 passed: each FAULT_* effect per spec 5 (500 injected_fault before DB work, latency+jitter, pg_sleep in resolve statement, FAULT_ROUTES); CLI serve with invalid value of each of the 5 settings -> exit 1 + JSON ConfigError line naming it
-- [ ] `shortlinks_faults_active`, `shortlinks_faults_injected_total`, the span attribute
+- [x] `shortlinks_faults_active`, `shortlinks_faults_injected_total`, the span attribute
       `testbed.fault` and the log field `fault` as specified.
+  - verified (2026-12-08 10:10+0100 by dell26/agent-2): same vitest run -> faults.test.ts asserts shortlinks_faults_active{fault=error_rate|latency_ms|latency_jitter_ms|slow_query_ms} values, shortlinks_faults_injected_total{fault=error|latency|slow_query} counts, server span attribute testbed.fault and request log field fault (absent when no fault)
 - [ ] Tests per switch (section 7): error rate 1 -> 500 + counter; latency; slow query visible in
       `shortlinks_db_query_duration_seconds{query="resolve"}`; `FAULT_ROUTES=resolve` leaves the API
       alone; health/metrics never affected.
