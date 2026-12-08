@@ -26,3 +26,4 @@ The service as specified in `docs/testbed-spec.md` sections 2-4, with tests.
   implement them here.
 - ASSUMPTION (2026-12-08 09:05+0100 by dell26/agent-2): POST /api/links with a body that is not a JSON object (bad JSON, wrong content type, array) answers 400 invalid_url: the spec has no code for it and the url is missing. url is validated before slug, so a body with both invalid gives invalid_url.
 - ASSUMPTION (2026-12-08 09:05+0100 by dell26/agent-2): Unhandled errors answer 500 {error: internal_error}; other framework 4xx (e.g. 413 body too large) keep their status with error bad_request. Spec defines no code for these.
+- ASSUMPTION (2026-12-08 09:05+0100 by dell26/agent-2): slug: null in POST is treated like an absent slug (generated). Paging: empty value (limit=), repeated parameter, or more than 15 digits is 400 invalid_paging.
