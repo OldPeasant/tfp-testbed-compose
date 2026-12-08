@@ -68,6 +68,10 @@ sh scripts/deploy/up.sh -p my-test qa <version>              # another compose p
 
 `deploy/<env>.env` holds the settings of each environment (ports, `BASE_URL`, `CORS_ORIGINS`,
 `API_BASE_URL`, `LOG_LEVEL`, all `FAULT_*` off); `APP_VERSION`/`APP_COMMIT` come from the deploy.
+Compose lets shell variables override `--env-file`, so `up.sh` unsets those settings before calling
+compose; only `FAULT_*` (the five documented names), `IMAGE_REGISTRY` and
+`OTEL_EXPORTER_OTLP_ENDPOINT` from the shell override them on purpose. `COMPOSE` replaces the compose
+command (e.g. `podman-compose`) and `CONTAINER_CLI` the CLI of the network check (default `docker`).
 
 ## Test
 

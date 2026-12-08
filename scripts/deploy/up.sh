@@ -8,9 +8,17 @@
 #   -p         compose project (default tfp-testbed-b-<env>)
 #   <version>  12 hex characters (the image tag and APP_VERSION)
 #   FAULT_*    fault settings for this deploy only; they override deploy/<env>.env (section 6).
+#              Only FAULT_ERROR_RATE, FAULT_LATENCY_MS, FAULT_LATENCY_JITTER_MS,
+#              FAULT_SLOW_QUERY_MS and FAULT_ROUTES are accepted.
 #              FAULT_* variables already in this script's environment are passed through as well.
 # APP_COMMIT is taken from the environment, else from `git rev-parse <version>`, else "unknown".
+# Compose gives shell variables precedence over --env-file, so the per-environment settings
+# (APP_ENV, BASE_URL, CORS_ORIGINS, LOG_LEVEL, API_PORT, WEB_PORT, DB_PORT, API_BASE_URL) are
+# unset here: they always come from deploy/<env>.env. Deliberate overrides that are passed through
+# from the environment: APP_VERSION/APP_COMMIT (set here), FAULT_*, IMAGE_REGISTRY (default
+# localhost:5001) and OTEL_EXPORTER_OTLP_ENDPOINT (default http://otel-collector:4318).
 # COMPOSE overrides the compose command (default "docker compose", e.g. "podman-compose").
+# CONTAINER_CLI is the container CLI for the network check (default "docker", e.g. "podman").
 set -eu
 cd "$(dirname "$0")/../.."
 
@@ -36,12 +44,15 @@ case "$env" in
 esac
 if ! printf '%s' "$version" | grep -Eq '^[0-9a-f]{12}$'; then
   echo "up: version must be 12 lowercase hex characters: '$version'" >&2
-  exit 2
+  usage
 fi
 for assignment in "$@"; do
   case "$assignment" in
-    FAULT_[A-Z_]*=*) export "$assignment" ;;
-    *) echo "up: only FAULT_*=<value> may follow the version: '$assignment'" >&2; usage ;;
+    FAULT_ERROR_RATE=* | FAULT_LATENCY_MS=* | FAULT_LATENCY_JITTER_MS=* | FAULT_SLOW_QUERY_MS=* | FAULT_ROUTES=*)
+      export "$assignment" ;;
+    *)
+      echo "up: only FAULT_ERROR_RATE, FAULT_LATENCY_MS, FAULT_LATENCY_JITTER_MS, FAULT_SLOW_QUERY_MS or FAULT_ROUTES=<value> may follow the version: '$assignment'" >&2
+      usage ;;
   esac
 done
 project="${project:-tfp-testbed-b-$env}"
@@ -51,10 +62,12 @@ if [ -z "${APP_COMMIT:-}" ]; then
 fi
 APP_VERSION="$version"
 export APP_VERSION APP_COMMIT
+# The environment's settings come from deploy/<env>.env only (see the header).
+unset APP_ENV BASE_URL CORS_ORIGINS LOG_LEVEL API_PORT WEB_PORT DB_PORT API_BASE_URL
 
-if ! docker network inspect tfp-testbed-obs >/dev/null 2>&1; then
+if ! "${CONTAINER_CLI:-docker}" network inspect tfp-testbed-obs >/dev/null 2>&1; then
   echo "up: the external network tfp-testbed-obs is missing; start the shared stack (tb-harness)" >&2
-  echo "    or, without it: docker network create tfp-testbed-obs" >&2
+  echo "    or, without it: ${CONTAINER_CLI:-docker} network create tfp-testbed-obs" >&2
   exit 1
 fi
 

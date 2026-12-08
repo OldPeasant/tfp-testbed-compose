@@ -172,12 +172,12 @@ describe("deploy/compose.yaml", () => {
   });
 
   it("a shell FAULT_ERROR_RATE=1 overrides the env file for that deploy only (section 6)", () => {
-    const r = render("qa", { APP_VERSION: VERSION, FAULT_ERROR_RATE: "1", FAULT_ROUTES: "redirect" });
+    const r = render("qa", { APP_VERSION: VERSION, FAULT_ERROR_RATE: "1", FAULT_ROUTES: "resolve" });
     expect(r.status, r.stderr).toBe(0);
     for (const name of APP_SERVICES) {
       const e = svc(r.config, name).environment;
       expect(e?.FAULT_ERROR_RATE, name).toBe("1");
-      expect(e?.FAULT_ROUTES, name).toBe("redirect");
+      expect(e?.FAULT_ROUTES, name).toBe("resolve");
       expect(e?.FAULT_LATENCY_MS, name).toBe("0"); // the others keep the file's value
     }
     // ... and the other environments, rendered without it, stay at 0 (checked above).
@@ -237,16 +237,18 @@ describe("deploy/<env>.env", () => {
 // ---- scripts/deploy/up.sh ------------------------------------------------------------------------
 
 // Records every call as one line of tab-separated arguments. For `compose` it also records the
-// deploy variables it sees (one `env\t<name>=<value>` line each). `network inspect` fails when
-// FAKE_DOCKER_NO_NETWORK=1.
+// deploy and environment-setting variables it sees (one `env\t<name>=<value>` line each).
+// `network inspect` fails when FAKE_DOCKER_NO_NETWORK=1.
 const FAKE_DOCKER = `#!/bin/sh
 { printf '%s' "$1"; first="$1"; shift; for a in "$@"; do printf '\\t%s' "$a"; done; printf '\\n'; } >> "$FAKE_DOCKER_LOG"
 if [ "$first" = network ] && [ "\${FAKE_DOCKER_NO_NETWORK:-}" = 1 ]; then echo "no such network" >&2; exit 1; fi
 if [ "$first" = compose ]; then
-  env | grep -E '^(APP_VERSION|APP_COMMIT|FAULT_[A-Z_]*)=' | sort | sed 's/^/env\t/' >> "$FAKE_DOCKER_LOG"
+  env | grep -E '^(APP_VERSION|APP_COMMIT|FAULT_[A-Za-z_]*|APP_ENV|BASE_URL|CORS_ORIGINS|LOG_LEVEL|API_PORT|WEB_PORT|DB_PORT|API_BASE_URL|IMAGE_REGISTRY|OTEL_EXPORTER_OTLP_ENDPOINT)=' \\
+    | sort | sed 's/^/env\t/' >> "$FAKE_DOCKER_LOG"
 fi
 exit 0
 `;
+const USAGE = "usage: scripts/deploy/up.sh [-p <compose project>] <dev|qa|prod> <version> [FAULT_*=<value> ...]";
 
 interface Sandbox { root: string; bin: string; log: string }
 const dirs: string[] = [];
@@ -314,13 +316,13 @@ describe("scripts/deploy/up.sh", () => {
 
   it("passes FAULT_* arguments and FAULT_* from its environment through to compose", () => {
     const sb = sandbox();
-    const r = up(sb, ["qa", VERSION, "FAULT_ERROR_RATE=1", "FAULT_ROUTES=redirect"], {
+    const r = up(sb, ["qa", VERSION, "FAULT_ERROR_RATE=1", "FAULT_ROUTES=resolve"], {
       APP_COMMIT: COMMIT, FAULT_LATENCY_MS: "250",
     });
     expect(r.status, r.stderr).toBe(0);
     expect(r.env).toEqual({
       APP_VERSION: VERSION, APP_COMMIT: COMMIT,
-      FAULT_ERROR_RATE: "1", FAULT_ROUTES: "redirect", FAULT_LATENCY_MS: "250",
+      FAULT_ERROR_RATE: "1", FAULT_ROUTES: "resolve", FAULT_LATENCY_MS: "250",
     });
   });
 
@@ -376,11 +378,73 @@ describe("scripts/deploy/up.sh", () => {
     ["non-FAULT extra argument", ["dev", VERSION, "APP_VERSION=fedcba987654"]],
     ["FAULT_ name without a value", ["dev", VERSION, "FAULT_ERROR_RATE"]],
     ["FAULT after a non-FAULT argument", ["dev", VERSION, "FAULT_ERROR_RATE=1", "LOG_LEVEL=debug"]],
-  ])("rejects %s with exit 2 and runs nothing", (_name, args) => {
+    ["an undocumented FAULT_ name", ["dev", VERSION, "FAULT_FOO=1"]],
+    ["a FAULT_ name with lower-case letters", ["dev", VERSION, "FAULT_Xabc=1"]],
+    ["a FAULT_ name in lower case", ["dev", VERSION, "FAULT_error_rate=1"]],
+    ["a FAULT_ name that is a prefix of a documented one", ["dev", VERSION, "FAULT_LATENCY=1"]],
+    ["a FAULT_ name that extends a documented one", ["dev", VERSION, "FAULT_ROUTES_X=all"]],
+    ["a FAULT_ name that is not a shell identifier", ["dev", VERSION, "FAULT_-X=1"]],
+  ])("rejects %s with exit 2, prints the usage and runs nothing", (_name, args) => {
     const r = up(sandbox(), args);
     expect(r.status).toBe(2);
-    expect(r.stderr).toMatch(/^(up|usage): /m);
+    expect(r.stderr).toContain(USAGE);
     expect(r.calls).toEqual([]);
+  });
+
+  it("accepts each of the five documented FAULT_* settings", () => {
+    const faults = {
+      FAULT_ERROR_RATE: "0.5", FAULT_LATENCY_MS: "100", FAULT_LATENCY_JITTER_MS: "20",
+      FAULT_SLOW_QUERY_MS: "300", FAULT_ROUTES: "resolve",
+    };
+    const r = up(sandbox(), ["qa", VERSION, ...Object.entries(faults).map(([k, v]) => `${k}=${v}`)],
+      { APP_COMMIT: COMMIT });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.env).toEqual({ APP_VERSION: VERSION, APP_COMMIT: COMMIT, ...faults });
+  });
+
+  it("does not pass stray environment settings from its shell to compose (deploy/<env>.env wins)", () => {
+    const r = up(sandbox(), ["qa", VERSION], {
+      APP_COMMIT: COMMIT,
+      APP_ENV: "dev", BASE_URL: "http://localhost:8080", CORS_ORIGINS: "http://localhost:5173",
+      LOG_LEVEL: "debug", API_PORT: "8080", WEB_PORT: "5173", DB_PORT: "5432",
+      API_BASE_URL: "http://localhost:8080",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(composeCalls(r)[0]).toContain("deploy/qa.env");
+    expect(r.env).toEqual({ APP_VERSION: VERSION, APP_COMMIT: COMMIT });
+  });
+
+  it("passes the deliberate overrides IMAGE_REGISTRY and OTEL_EXPORTER_OTLP_ENDPOINT through", () => {
+    const r = up(sandbox(), ["qa", VERSION], {
+      APP_COMMIT: COMMIT, IMAGE_REGISTRY: "registry.example.test:5000",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example.test:4318",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.env).toEqual({
+      APP_VERSION: VERSION, APP_COMMIT: COMMIT, IMAGE_REGISTRY: "registry.example.test:5000",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.example.test:4318",
+    });
+  });
+
+  it("CONTAINER_CLI selects the CLI for the network check", () => {
+    const sb = sandbox();
+    writeFileSync(join(sb.bin, "podman"), `#!/bin/sh\nprintf 'podman\\t%s\\n' "$*" >> "$FAKE_DOCKER_LOG"\nexit 0\n`);
+    chmodSync(join(sb.bin, "podman"), 0o755);
+    const r = up(sb, ["dev", VERSION], { CONTAINER_CLI: "podman" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.calls[0]).toEqual(["podman", "network inspect tfp-testbed-obs"]);
+    expect(r.calls.filter((c) => c[0] === "network")).toEqual([]); // docker not used for the check
+    expect(composeCalls(r)).toHaveLength(1); // compose still uses COMPOSE's default
+  });
+
+  it("names CONTAINER_CLI in the hint when the network is missing", () => {
+    const sb = sandbox();
+    writeFileSync(join(sb.bin, "podman"), `#!/bin/sh\nexit 1\n`);
+    chmodSync(join(sb.bin, "podman"), 0o755);
+    const r = up(sb, ["dev", VERSION], { CONTAINER_CLI: "podman" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("podman network create tfp-testbed-obs");
+    expect(composeCalls(r)).toEqual([]);
   });
 
   it("fails with exit 1 (compose not run) when the network tfp-testbed-obs is missing", () => {
