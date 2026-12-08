@@ -1,11 +1,11 @@
 ---
 title: Compose files for three environments
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [tbb-api, tbb-web]
 touches: [deploy,api/Dockerfile,web/Dockerfile]
 prio: 2
-lease_until: 2026-12-08T09:15:46Z
+lease_until: 
 ---
 ## Goal
 
@@ -32,3 +32,4 @@ describes, driven by TFP's harness (`testbed/deploy b <env> <version>`).
 - ASSUMPTION (2026-12-08 09:49+0100 by dell26/agent-1): AGENTS.md forbids touching QA/PROD compose projects by hand, so the three-environment check ran DEV as tfp-testbed-b-dev and QA/PROD as projects tbb-verify-qa/-prod with deploy/qa.env and deploy/prod.env (same ports, settings, isolation); all torn down afterwards
 - ASSUMPTION (2026-12-08 09:49+0100 by dell26/agent-1): api gets OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 (overridable) in compose, not in the env files, because it is the same for every environment (environments.md section 2); api and web have wget healthchecks (/readyz, /config.js) so up --wait waits for readiness; web does not depend on api (section 5 lists no dependency)
 - ASSUMPTION (2026-12-08 09:56+0100 by dell26/agent-1): Criterion 4's 500 could not be observed because fault injection (tbb-faults) is not implemented yet; the deploy side (shell FAULT_ERROR_RATE overriding deploy/qa.env for QA only) is verified live and by tests. Re-check the 500 once tbb-faults is done.
+- done by dell26/agent-1: `sh scripts/check.sh` passed in 16s on 7c02248fc; criteria verified 3/4, skipped #4
