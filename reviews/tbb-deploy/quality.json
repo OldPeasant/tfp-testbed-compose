@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "task": "tbb-deploy",
+  "reviewed_revision": "a1bc2f22a459e3f584d58657a52bdf2c1566a546",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-deploy/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-deploy/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tbb-deploy/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "fixed",
+     "note": "stray per-env shell variables overrode deploy/<env>.env via interpolation: up.sh unsets them; tests"},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P2", "disposition": "out_of_scope",
+     "note": "the 500 of criterion 4 needs fault injection in the app (task tbb-faults, exists, todo); criterion 4 recorded with verify --skip plus an assumption, the deploy side verified live and by tests"},
+    {"id": "CR-3", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "network check uses CONTAINER_CLI (default docker); tests with a fake podman"},
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "fixed",
+     "note": "up.sh accepts only the five documented FAULT_* names"},
+    {"id": "RN-1", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "review note: invalid version now prints the usage line; invalid FAULT_ROUTES=redirect in tests replaced by resolve"}
+  ],
+  "validation": [
+    {"command": "cd api && npx vitest run test/deploy-compose.test.ts", "result": "pass"},
+    {"command": "sh scripts/deploy/up.sh -p tbb-verify-qa qa 781450438b32 (live redeploy with the fixed script) -> /version env qa, FAULT_* 0", "result": "pass"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}
