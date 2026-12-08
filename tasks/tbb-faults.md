@@ -1,11 +1,11 @@
 ---
 title: Fault injection switches
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [tbb-signals]
 touches: [api/src,api/test]
 prio: 1
-lease_until: 2026-12-08T09:30:51Z
+lease_until: 
 ---
 ## Goal
 
@@ -31,3 +31,4 @@ have something to find.
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Faults apply only to the routes' own methods on /api/* and /r/{slug} (GET/POST/HEAD); 404 unknown paths, 405 answers and CORS preflights are never faulted
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Latency is applied before the error check (an injected error is delayed too); slow_query applies to every resolve (also unknown slugs) regardless of FAULT_ROUTES
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): FAULT_* validation: rate is plain decimal 0-1 (no exponent/percent); ms settings decimal integers 0..2147483647; FAULT_ROUTES exactly all|resolve (case-sensitive); empty = default. Invalid FAULT_* also fails migrate/seed, like LOG_LEVEL
+- done by dell26/agent-2: `sh scripts/check.sh` passed in 13s on 869c2c25c; criteria verified 4/4
