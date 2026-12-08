@@ -17,8 +17,9 @@ both test bed projects.
       section 6; no export when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset. A test with an in-memory
       exporter checks a resolve request produces the server span, `link.resolve` and db spans.
   - verified (2026-12-08 09:57+0100 by dell26/agent-2): npx vitest run --root api test/signals.test.ts test/signals-edge.test.ts (disposable Postgres 17) -> pass: InMemorySpanExporter shows server span 'GET /r/{slug}' + link.resolve (child) + BEGIN/UPDATE/INSERT/COMMIT client spans with db.system.name=postgresql, resource attrs of section 6, traceparent continued, 5xx status error; OTLP/HTTP export test POSTs to a local receiver at <endpoint>/v1/traces; otlpExporter() undefined when OTEL_EXPORTER_OTLP_ENDPOINT unset/empty. Real collector not available here
-- [ ] `GET /metrics` with every metric of section 6 (names, types, labels, buckets, route
+- [x] `GET /metrics` with every metric of section 6 (names, types, labels, buckets, route
       templates, excluded paths); a test checks it.
+  - verified (2026-12-08 09:58+0100 by dell26/agent-2): signals.test.ts 'GET /metrics' suite -> pass: all 8 metrics with TYPE, label sets, fixed label values, buckets 0.005..10,+Inf for both histograms, route templates incl. unmatched, /metrics /healthz /readyz not counted; cli.test.ts real 'shortlinks serve' process scrape shows http_server_requests_total{method="get",route="/version",status="200"} 1
 - [ ] JSON logs (pino) on stdout with exactly the field names of section 6 (`ts`, `level` as a
       word, `msg`, ...), `trace_id`/`span_id` inside requests, no secrets; a test checks a request
       log line.
