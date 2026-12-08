@@ -1,0 +1,47 @@
+# Thin CI (TFP 07): wiring only, every step that does something calls one script in scripts/ci/.
+name: ci
+
+on:
+  push:
+    branches: [main, "wip/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - run: sh scripts/ci/test.sh
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh scripts/ci/build.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh scripts/ci/scan.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: trivy-deps
+          path: reports/trivy-deps.json
+          if-no-files-found: error
