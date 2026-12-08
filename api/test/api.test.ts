@@ -639,8 +639,7 @@ describe("error handling", () => {
   });
 
   // TW-3 (reviews/tbb-api/tests.md). Section 2: an unknown slug is 404 not_found. A slug longer than
-  // the router's parameter limit (Fastify maxParamLength, 100) cannot exist, so it is just another
-  // unknown slug.
+  // Fastify's default parameter limit (100) cannot exist, so it is just another unknown slug.
   const longSlug = "a".repeat(101);
   it.each([
     ["resolve", `/r/${longSlug}`],
@@ -670,11 +669,13 @@ describe("error handling", () => {
     expect(String(other.headers.vary)).toContain("Origin");
   });
 
-  it("an over-long slug 404 message names the path without the query string", async () => {
+  // Since CR-7 an over-long slug is routed, so it gets the unknown-slug message; the fallback's
+  // path message is checked in the maxParamLength test below.
+  it("an over-long slug 404 message names the slug without the query string", async () => {
     const res = await t.app.inject({ method: "GET", url: `/r/${longSlug}?token=fictitious-secret` });
     expectError(res, 404, "not_found");
     const { message } = res.json<{ message: string }>();
-    expect(message).toContain(`/r/${longSlug}`);
+    expect(message).toContain(longSlug);
     expect(message).not.toContain("fictitious-secret");
   });
 
@@ -683,6 +684,23 @@ describe("error handling", () => {
     expect(res.statusCode).toBe(404);
     const { rows } = await t.pool.query("SELECT count(*)::int AS n FROM hits");
     expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  // CR-7 / TW-4: maxParamLength is raised to 16384, so the slugs above are routed. A longer one only
+  // reaches the app through inject (Node's HTTP parser rejects such a request line): the defensive
+  // FST_ERR_MAX_PARAM_LENGTH fallback still answers 404 not_found with CORS.
+  it("a slug over maxParamLength (16385 characters, inject only) is still 404 not_found with CORS", async () => {
+    const slug = "c".repeat(16385);
+    const res = await t.app.inject({
+      method: "GET",
+      url: `/r/${slug}?token=fictitious-secret`,
+      headers: { origin: "http://web.test" },
+    });
+    expectError(res, 404, "not_found");
+    expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+    const { message } = res.json<{ message: string }>();
+    expect(message).toContain(`/r/${slug}`);
+    expect(message).not.toContain("fictitious-secret");
   });
 
   it("other framework errors are not turned into 404 by the over-long slug mapping", async () => {
@@ -929,6 +947,23 @@ describe("CORS", () => {
     expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
     expect(res.headers["access-control-allow-methods"]).toContain("GET");
   });
+
+  // CR-7: an over-long (101-character) slug is routed like any other, so its preflight is the 204.
+  it.each([`/r/${"a".repeat(101)}`, `/api/links/${"a".repeat(101)}`, `/api/links/${"a".repeat(101)}/stats`])(
+    "OPTIONS %s (over-long slug) is the 204 preflight (CR-7)",
+    async (url) => {
+      const res = await t.app.inject({
+        method: "OPTIONS",
+        url,
+        headers: { origin: "http://web.test", "access-control-request-method": "GET" },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(res.body).toBe("");
+      expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+      expect(res.headers["access-control-allow-methods"]).toBe("GET");
+      expect(res.headers.allow).toBe("GET, HEAD, OPTIONS");
+    },
+  );
 
   // Third test pass on CR-4: the preflight (now answered in onRequest) on every known path, with a
   // body that the parser would reject, keeps the exact headers.

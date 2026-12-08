@@ -89,11 +89,17 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   // Logging (pino, JSON on stdout) is configured by tbb-signals; off until then.
   const app = Fastify({
     logger: false,
+    // Path parameters are slugs (at most 32 characters), but an over-long one must still be routed, so
+    // that it gets the normal 404 (unknown slug), 405 (wrong method) or 204 (preflight) and the app's
+    // hooks. Node's HTTP parser rejects a request line over its max header size (16384 bytes by
+    // default), so over HTTP no parameter reaches this limit.
+    maxParamLength: 16384,
     // Errors Fastify answers before routing (e.g. FST_ERR_BAD_URL) use the contract error format too.
     frameworkErrors: (err, request, reply) => {
       applyCors(request, reply);
       if (err.code === "FST_ERR_MAX_PARAM_LENGTH") {
-        // Path parameters are slugs (at most 32 characters): an over-long one is just an unknown slug.
+        // Defensive fallback, reachable only without Node's parser limit (app.inject, or a raised
+        // --max-http-header-size): an over-long slug is just an unknown slug.
         void sendError(reply, 404, "not_found", `no route for ${request.method} ${request.url.split("?")[0]}`);
         return;
       }

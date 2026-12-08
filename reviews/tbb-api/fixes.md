@@ -240,6 +240,90 @@ Remaining unresolved findings:
 The production code changed after the second review. Per AGENTS.md, the test-writer and code-reviewer
 must run again on the final code.
 
+## Round 2 final status
+
+All validated findings fixed and validation passed.
+
+# Round 3
+
+Date: 2026-12-08
+
+Task: tbb-api
+
+Scope: current task. Findings CR-7 (`reviews/tbb-api/review.md`, third review) and TW-4
+(`reviews/tbb-api/tests.md`, third test pass). Both have the same root cause.
+
+## Fixed findings (round 3)
+
+### CR-7 / TW-4 — Over-long slugs answered outside the router (wrong method 404, OPTIONS 404, hooks skipped)
+
+Files changed:
+- `api/src/app.ts`
+- `api/test/api.test.ts`
+
+Problem:
+find-my-way checks Fastify's `maxParamLength` (default 100) while looking up a route. Any slug over
+100 characters raised `FST_ERR_MAX_PARAM_LENGTH`, and the round 2 `frameworkErrors` mapping answered
+it with 404 before routing ran. So `DELETE /r/<101 chars>` got 404 instead of 405, `OPTIONS
+/r/<101 chars>` got 404 instead of the 204 preflight, and the route and app hooks never ran. I
+confirmed this with the TW-4 test, which failed before the change.
+
+Fix:
+This is the approved fix. The Fastify option `maxParamLength: 16384` now sits above anything Node's
+HTTP parser accepts: by default the parser rejects a request line over its 16384-byte max header
+size. A comment explains this. Over-long slugs are now routed like any other, so normal handling
+applies: 404 `no link` plus the slug for GET/HEAD, 405 with Allow for a wrong method, and the 204 preflight
+for OPTIONS, with all hooks.
+
+The `FST_ERR_MAX_PARAM_LENGTH` → 404 mapping in `frameworkErrors` stays as a defensive fallback with
+an updated comment. It can still be reached through `app.inject` (no HTTP parser) or a raised
+`--max-http-header-size`.
+
+Tests:
+- The TW-4 test (`DELETE /r/<101 a>` → 405) is unchanged and now passes.
+- New: `OPTIONS` on `/r/`, `/api/links/` and `/api/links/.../stats` with a 101-character slug → 204
+  preflight with exact Allow, Allow-Methods and Allow-Origin (3 cases).
+- New: a 16385-character slug through inject → 404 `not_found` with CORS. The message names the path
+  and leaves out the query string. This covers the fallback.
+- Adapted: "an over-long slug 404 message names the path without the query string". Because the slug
+  is now routed, the message is the normal unknown-slug message (`no link` plus the slug), not the
+  fallback's `no route for GET` plus the path. The test now asserts that the message contains the slug and
+  not the query-string secret. The path-message assertion moved to the new fallback test above, so
+  nothing the TW-3 tests checked was weakened.
+- The other TW-3 tests (404 for a 101-character slug on 3 routes, 100 and 101 both 404, CORS on the
+  404, HEAD records nothing, other framework errors stay 400) are unchanged and pass.
+
+Validation:
+- `npm test -w api -- test/api.test.ts` — Pass, 224/224
+
+## Not fixed (round 3)
+
+None.
+
+## Validation summary (round 3)
+
+Focused tests:
+- `npm test -w api -- test/api.test.ts` — Pass, 224/224 (includes TW-4 and the 4 new tests)
+- Not run: a raw-socket probe confirming that Node rejects a request line over 16384 bytes. Writing the
+  probe script was not permitted in this session. The 16384 bound relies on Node's documented default
+  `maxHeaderSize`. The fallback covers longer slugs either way.
+
+Full test suite:
+- `sh .taskcheck` — api 7 files 285/285, web 5 files 80/80
+
+Lint/type-check/build:
+- `npx eslint api` — Pass
+- `npm run typecheck -w api` — Pass
+
+`.taskcheck`:
+- `sh .taskcheck` — Pass ("check: ok")
+
+Remaining unresolved findings:
+0
+
+The production code changed after the third review. Per AGENTS.md, the test-writer and code-reviewer
+must run again on the final code.
+
 ## Final status
 
 All validated findings fixed and validation passed.
