@@ -734,6 +734,20 @@ describe("unknown paths and wrong methods", () => {
     expectError(await t.app.inject({ method: method as "GET", url }), 404, "not_found");
   });
 
+  // CR-5: every method Fastify routes besides the route's own answers 405, not 404.
+  it.each([
+    ["TRACE", "/api/links", {}],
+    ["TRACE", "/r/x", {}],
+    ["TRACE", "/healthz", {}],
+    ["QUERY", "/api/links", {}],
+    ["QUERY", "/api/links/x/stats", { "content-type": "application/json" }],
+  ])("%s %s -> 405 method_not_allowed with Allow (CR-5)", async (method, url, headers) => {
+    const res = await t.app.inject({ method: method as "GET", url, headers });
+    expectError(res, 405, "method_not_allowed");
+    expect(res.headers.allow).toContain("GET");
+    expect(res.headers.allow).not.toContain(method);
+  });
+
   it("wrong method on a known path is 405 even for a slug that does not exist", async () => {
     expectError(await t.app.inject({ method: "DELETE", url: "/r/does-not-exist" }), 405, "method_not_allowed");
   });
@@ -811,6 +825,24 @@ describe("CORS", () => {
       headers: { origin: "http://evil.test", "access-control-request-method": "POST" },
     });
     expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  // CR-4: a preflight is answered before the body is parsed; body errors never become invalid_url.
+  it.each([
+    ["a malformed JSON body", "/api/links", "application/json", "{nope"],
+    ["an unsupported content type", "/api/links", "application/xml", "<url>https://example.com/</url>"],
+    ["a malformed JSON body", "/r/x", "application/json", "{nope"],
+  ])("OPTIONS with %s on %s is the 204 preflight, not 400 (CR-4)", async (_what, url, contentType, payload) => {
+    const res = await t.app.inject({
+      method: "OPTIONS",
+      url,
+      headers: { origin: "http://web.test", "access-control-request-method": "GET", "content-type": contentType },
+      payload,
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe("");
+    expect(res.headers["access-control-allow-origin"]).toBe("http://web.test");
+    expect(res.headers["access-control-allow-methods"]).toContain("GET");
   });
 
   it("OPTIONS on an unknown path is 404 not_found (recorded assumption)", async () => {

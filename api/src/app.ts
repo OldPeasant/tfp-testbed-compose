@@ -48,7 +48,6 @@ const ROUTES: Record<string, string[]> = {
   "/readyz": ["GET"],
   "/version": ["GET"],
 };
-const ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH"];
 
 /** Body parser errors that mean "the body is not a JSON object" (no url in it): 400 invalid_url. */
 const BODY_SHAPE_ERRORS = new Set([
@@ -92,8 +91,13 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     logger: false,
     // Errors Fastify answers before routing (e.g. FST_ERR_BAD_URL) use the contract error format too.
     frameworkErrors: (err, request, reply) => {
-      const status = typeof err.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
       applyCors(request, reply);
+      if (err.code === "FST_ERR_MAX_PARAM_LENGTH") {
+        // Path parameters are slugs (at most 32 characters): an over-long one is just an unknown slug.
+        void sendError(reply, 404, "not_found", `no route for ${request.method} ${request.url.split("?")[0]}`);
+        return;
+      }
+      const status = typeof err.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
       void sendError(reply, status, "bad_request", err.message);
     },
   });
@@ -130,7 +134,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.setErrorHandler((err: unknown, request, reply) => {
     if (err instanceof ApiError) return sendError(reply, err.status, err.code, err.message);
     const e = err as { statusCode?: number; code?: string; message?: string };
-    if (typeof e.code === "string" && BODY_SHAPE_ERRORS.has(e.code)) {
+    const isCreate = request.method === "POST" && request.routeOptions.url === "/api/links";
+    if (isCreate && typeof e.code === "string" && BODY_SHAPE_ERRORS.has(e.code)) {
       // Body that isn't a JSON object (bad JSON, wrong content type, empty): there is no url in it.
       return sendError(reply, 400, "invalid_url", `request body must be a JSON object with "url": ${e.message ?? ""}`);
     }
@@ -141,10 +146,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return sendError(reply, 500, "internal_error", "internal error");
   });
 
-  // Wrong method on a known path: 405 with Allow. OPTIONS: CORS preflight.
+  // Wrong method on a known path: 405 with Allow. OPTIONS: CORS preflight. Every method Fastify routes
+  // (incl. TRACE and QUERY) other than the route's own, HEAD (with GET) and OPTIONS answers 405.
+  const allMethods = app.supportedMethods.filter((m) => m !== "OPTIONS");
   for (const [url, methods] of Object.entries(ROUTES)) {
     const allowHeader = [...methods, ...(methods.includes("GET") ? ["HEAD"] : []), "OPTIONS"].join(", ");
-    const others = ALL_METHODS.filter((m) => !methods.includes(m) && !(m === "HEAD" && methods.includes("GET")));
+    const others = allMethods.filter((m) => !methods.includes(m) && !(m === "HEAD" && methods.includes("GET")));
     // Answered in onRequest, before the body is parsed: a malformed body must not turn 405 into 400.
     app.route({
       method: others,
@@ -155,12 +162,20 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         throw new Error("unreachable: answered in onRequest");
       },
     });
-    app.options(url, (_request, reply) => {
-      reply.header("allow", allowHeader);
-      reply.header("access-control-allow-methods", methods.join(", "));
-      reply.header("access-control-allow-headers", "Content-Type");
-      reply.header("access-control-max-age", "600");
-      return reply.code(204).send();
+    // Preflight, also answered in onRequest: a body (malformed or not) must not turn 204 into 400.
+    app.route({
+      method: "OPTIONS",
+      url,
+      onRequest: async (_request, reply) => {
+        reply.header("allow", allowHeader);
+        reply.header("access-control-allow-methods", methods.join(", "));
+        reply.header("access-control-allow-headers", "Content-Type");
+        reply.header("access-control-max-age", "600");
+        return reply.code(204).send();
+      },
+      handler: () => {
+        throw new Error("unreachable: answered in onRequest");
+      },
     });
   }
 

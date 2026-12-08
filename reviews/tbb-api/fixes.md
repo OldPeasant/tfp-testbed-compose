@@ -133,6 +133,113 @@ Remaining unresolved findings:
 Not re-measured: coverage. The code changed after the test-writer's run, so per AGENTS.md the
 test-writer and code-reviewer must run again on the final code.
 
+## Round 1 final status
+
+All validated findings fixed and validation passed.
+
+# Round 2
+
+Date: 2026-12-08
+
+Scope: second-round findings CR-4, CR-5, CR-6 from `reviews/tbb-api/review.md` and TW-3 (= CR-6)
+from `reviews/tbb-api/tests.md`. All approved by the parent worker; all in `api/src/app.ts`.
+
+## Fixed findings (round 2)
+
+### CR-4 — OPTIONS with a body answered 400 invalid_url instead of the 204 preflight
+
+Files changed:
+- `api/src/app.ts`
+- `api/test/api.test.ts`
+
+Problem:
+Fastify 5 parses bodies for OPTIONS, and the error handler mapped body-parse errors
+(`BODY_SHAPE_ERRORS`) to `400 invalid_url` on every route, so `OPTIONS /api/links` with a malformed
+JSON body or an unsupported content type answered 400 instead of 204.
+
+Fix:
+Both changes the reviewer suggested, since each is small. The OPTIONS route on each known path now answers the
+preflight in a route-level `onRequest` hook, before the body is parsed. This is the same pattern as
+the CR-3 405 routes. The headers and the 204 are unchanged. In addition, the `invalid_url` mapping of
+body-parse errors now applies only to `POST /api/links` (`request.routeOptions.url`). Any other route
+falls through to the existing "4xx keeps status, `bad_request`" rule. New tests: OPTIONS with a malformed JSON body or
+an `application/xml` body on `/api/links`, and with a malformed JSON body on `/r/x`. Each expects a
+204 with an empty body, CORS allow-origin and allow-methods.
+
+Validation:
+- `npm test -w api -- test/api.test.ts` — Pass
+
+### CR-5 — TRACE / QUERY on a known path answered 404 instead of 405
+
+Files changed:
+- `api/src/app.ts`
+- `api/test/api.test.ts`
+
+Problem:
+The 405 routes covered only the hard-coded GET/HEAD/POST/PUT/DELETE/PATCH. Fastify 5.12.8 also routes
+TRACE and QUERY, which fell through to `404 not_found`.
+
+Fix:
+Removed the hard-coded `ALL_METHODS`. The 405 method list is now derived from
+`app.supportedMethods` (Fastify 5.12.8: GET, HEAD, TRACE, DELETE, OPTIONS, PATCH, PUT, POST,
+QUERY), without OPTIONS, which has its own preflight route. The rest of the filter is unchanged.
+Because the 405 is answered in `onRequest`, QUERY gets 405 even without a Content-Type. Fastify would
+otherwise reject that with `FST_ERR_ROUTE_MISSING_CONTENT_TYPE`. New tests: TRACE on `/api/links`,
+`/r/x` and `/healthz`, QUERY on `/api/links` (no content type) and on `/api/links/x/stats` (JSON
+content type). Each expects `405 method_not_allowed` with an Allow header that contains GET and not
+the method itself.
+
+Validation:
+- `npm test -w api -- test/api.test.ts` — Pass
+
+### CR-6 / TW-3 — Slug over 100 characters answered 414 bad_request instead of 404 not_found
+
+Files changed:
+- `api/src/app.ts`
+
+Problem:
+Fastify's `maxParamLength` (100) rejects longer path parameters with `FST_ERR_MAX_PARAM_LENGTH`
+(414) before routing. `frameworkErrors` passed that through as `414 bad_request`, while the contract
+answers an unknown slug with `404 not_found`.
+
+Fix:
+`frameworkErrors` maps `FST_ERR_MAX_PARAM_LENGTH` to `404 not_found` in the contract format, with
+CORS applied first. Every path parameter in this API is a slug of at most 32 characters, so an
+over-long one is an unknown slug. I chose this over raising `maxParamLength` because it covers every
+length, so there is no new upper bound that would still answer 414. All other framework errors keep
+the existing behavior. The 3 TW-3 tests in `api/test/api.test.ts` are unchanged and now pass.
+
+Validation:
+- `npm test -w api -- test/api.test.ts` — Pass. The 3 TW-3 tests that failed before now pass.
+
+## Not fixed (round 2)
+
+None.
+
+## Validation summary (round 2)
+
+Focused tests:
+- `npm test -w api -- test/api.test.ts` — Pass, 152/152 (includes the 3 TW-3 tests and 8 new CR-4/CR-5 tests)
+- Not run: the new CR-4/CR-5 tests against the previous `app.ts`. The temporary file swap was not
+  permitted in this session. The reviewer's probes already confirmed the old behavior (400 for OPTIONS,
+  404 for TRACE).
+
+Full test suite:
+- `npm test -w api` (via `.taskcheck`) — Pass, 7 files, 213/213
+
+Lint/type-check/build:
+- `npx eslint api` — Pass
+- `npm run typecheck -w api` — Pass
+
+`.taskcheck`:
+- `sh .taskcheck` — Pass ("check: ok"; board, lint and typecheck ok; api 213/213, web 2/2)
+
+Remaining unresolved findings:
+0
+
+The production code changed after the second review. Per AGENTS.md, the test-writer and code-reviewer
+must run again on the final code.
+
 ## Final status
 
 All validated findings fixed and validation passed.
