@@ -68,12 +68,15 @@ work from the host. (b)'s `CORS_ORIGINS` is its frontend address, `API_BASE_URL`
   other and can be brought up and down separately.
 - The `api` service joins the external network `tfp-testbed-obs` as well, so it reaches
   `http://otel-collector:4318`. Container stdout goes to Loki through the log agent of the shared
-  stack (it picks containers by the compose project label).
+  stack (it picks containers by the compose project label). A service that lists `default` next
+  to `tfp-testbed-obs` must also declare `default: {}` under the top-level `networks:`:
+  podman-compose otherwise fails with "missing networks: default" (Docker Compose accepts both).
 
 ### Prometheus targets
-Prometheus scrapes every API at its host address above (`host.docker.internal:<port>/metrics`,
-with `host-gateway` on Linux) and adds the target labels `project` and `env`. This works the same for
-k3d and compose and needs no service discovery.
+Prometheus scrapes every API at its host address above (`127.0.0.1:<port>/metrics`; Prometheus
+runs on the host network, because a port published on 127.0.0.1 isn't reachable through
+`host.docker.internal` on Linux) and adds the target labels `project` and `env`. This works the same
+for k3d and compose and needs no service discovery.
 
 ## 3. Versions and images
 
@@ -124,6 +127,16 @@ The compose file has `db`, `migrate` (one-shot, image X, depends on `db` healthy
 (one-shot, `seed --if-empty`, depends on `migrate` completed), `api` (depends on `seed`
 completed) and `web`. Compose recreates `api` and `web` only when the version or settings changed.
 
+What the harness passes, so the chart and the compose file must accept it:
+- (a): `image.tag`, and the map `env` of extra environment variables of the app containers, merged
+  over the values file (`--set-string env.APP_VERSION=<X> --set-string env.APP_COMMIT=<sha>`, plus
+  `env.FAULT_*` for a fault experiment, section 6). The image repository is the chart's default,
+  `localhost:5001/tfp-testbed-a/shortlinks` (the k3d nodes mirror it to the registry).
+- (b): `APP_VERSION`, `APP_COMMIT` and any `FAULT_*` as shell variables. Compose gives shell
+  variables precedence over `--env-file` only for `${...}` interpolation, so `compose.yaml` takes
+  every `FAULT_*` setting by interpolation (`FAULT_ERROR_RATE: ${FAULT_ERROR_RATE:-0}`), not with
+  `env_file:`.
+
 The harness does not keep its own record of what runs where: `testbed/status` asks each
 environment's `/version`. (Desired versions in `environments/<env>.yaml` and promotion gates come
 in phase 3, 04-delivery.md.) Rollback, for now, is deploying the previous version.
@@ -150,7 +163,11 @@ PROD are never reset; `seed --reset` refuses there.
 
 ## 8. What a machine needs
 
-Linux or macOS, Docker (Engine 27+ or Docker Desktop), k3d 5.x, kubectl, Helm 3, curl, Python 3.
-About 6 GB free RAM with everything up (six small apps and Postgres instances, k3d, the
-observability stack) and 10 GB disk; `tb-harness` measures and documents the real numbers.
-`testbed/down` removes all of it: the cluster, the compose projects, their volumes and the registry.
+Linux (the tested platform), Docker Engine 27+, k3d 5.x, kubectl, Helm 3, curl, Python 3. The
+shared stack uses Linux host networking (Prometheus, Grafana and the log agent run with
+`network_mode: host`); Docker Desktop on macOS needs its host-networking feature enabled and is
+untested.
+About 4 GB free RAM with everything up (six small apps and Postgres instances, k3d, the
+observability stack) and 10 GB disk; the measured numbers and how to use the harness are in
+[bin/README.md](bin/README.md). `testbed/down` removes all of it: the cluster, the compose projects,
+their volumes and the registry.

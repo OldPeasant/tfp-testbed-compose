@@ -70,9 +70,11 @@ if WINDOWS and not sys.flags.utf8_mode:  # UTF-8 for files, logs, git output and
 
 HERE = Path(__file__).resolve().parent
 STREAM = "--output-format stream-json --verbose"  # one JSON event per step, so we can see progress live
-# --settings: Claude Code ignores .claude/settings.json in folders nobody marked as trusted, which the
-# agents' fresh clones are, so the project's allow/deny rules are passed explicitly
-DEFAULT_CMD = f"claude -p {STREAM} --permission-mode acceptEdits --settings .claude/settings.json"
+# --settings: the agents' allow/deny rules live in their own file, which Claude Code never loads by itself,
+# so a human's Claude session in the same checkout isn't bound by them (e.g. the agents' `git push` deny)
+AGENT_SETTINGS = ".claude/agent-settings.json"
+LEGACY_SETTINGS = ".claude/settings.json"  # projects set up before agent-settings.json existed
+DEFAULT_CMD = f"claude -p {STREAM} --permission-mode acceptEdits --settings {AGENT_SETTINGS}"
 YOLO_CMD = f"claude -p {STREAM} --dangerously-skip-permissions"
 CLAIMED = re.compile(r"CLAIMED (\S+) as ")
 LIMIT = re.compile(r"(usage|rate|session|weekly|5-hour)[ -]limit|limit (reached|exceeded)|hit your limit|"
@@ -94,14 +96,15 @@ what it names and record it: `python tasks.py verify <id> <n> "<what you ran> ->
 runs the project check on the result and pushes; you are finished only when it prints DONE. If you cannot finish, commit what you
 have and run `python tasks.py release <id> --note "<what is done, what blocks>"` (your commits then go
 to wip/<id>, not main)."""
-JOB_RESUME = "You already own task `{id}` (in_progress) from an earlier session: continue it, do not claim another."
+JOB_RESUME = ("You already own task `{id}` (in_progress) from an earlier session: continue it, do not claim another. "
+              "Read it with `python tasks.py show {id}` (on a board migrated to branch `board`, main has no tasks/).")
 JOB_CONFLICT = ("\nYour clone is in the middle of an unfinished {op} with conflicts in: {files}. Resolve it first "
                 "(AGENTS.md \"Merge conflicts\"): `git status` shows where you are.")
 REVIEW = """You are {name}, one of several AI agents building this project in parallel (see AGENTS.md).
 You have spent {n} sessions (about {mins} min) on task `{id}` without finishing it. That is longer than
 a task should take, so do NOT continue implementing in this session. Instead:
 1. Commit your current work (never git push).
-2. Assess honestly: read tasks/{id}.md and `git log`, work out what is done and what is left, run the check.
+2. Assess honestly: read the task (`python tasks.py show {id}`) and `git log`, work out what is done and what is left, run the check.
 3. Choose exactly one, run it, then stop:
    - Finished (every acceptance criterion is verified, and the evidence `done` needs is committed):
      `python tasks.py done {id}`. Never hand off a task whose only remaining step is `done`. If `done`
@@ -354,6 +357,19 @@ def agent_argv(cmd, prompt):
     return [*argv, prompt]
 
 
+def default_cmd(root):
+    """The default agent command for the repo at `root`, with the agents' settings file: AGENT_SETTINGS, else
+    (older projects) LEGACY_SETTINGS plus a one-line hint to rename it. Exits with a message if neither exists."""
+    if (root / AGENT_SETTINGS).is_file():
+        return DEFAULT_CMD
+    if (root / LEGACY_SETTINGS).is_file():
+        print(f"hint: agents use {LEGACY_SETTINGS}, which also binds your own Claude sessions here; rename it: "
+              f"git mv {LEGACY_SETTINGS} {AGENT_SETTINGS} (then commit and push)")
+        return DEFAULT_CMD.replace(AGENT_SETTINGS, LEGACY_SETTINGS)
+    sys.exit(f"missing {AGENT_SETTINGS}: the agents' permission rules (SETUP.md A.5). Commit and push it, "
+             f"or pass --cmd / --yolo")
+
+
 # ---------- launcher ----------
 def cmd_start(a):
     root = repo_root()
@@ -367,10 +383,10 @@ def cmd_start(a):
         sys.exit("branch has no upstream: run `git push -u origin <branch>` first")
     if ahead.stdout.strip() != "0":
         sys.exit("unpushed commits: git push first, agents clone from origin")
-    if not (root / "tasks.py").exists() or not list((root / "tasks").glob("*.md")):
-        sys.exit("need tasks.py and tasks/*.md committed in the repo")
+    if not (root / "tasks.py").exists() or not (list((root / "tasks").glob("*.md")) or on_board_branch(root)):
+        sys.exit("need tasks.py and tasks/*.md committed in the repo (or on branch board: tasks.py board init)")
     branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root).stdout.strip()
-    cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else DEFAULT_CMD)
+    cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else default_cmd(root))
     base = base_dir(root)
     (base / "logs").mkdir(parents=True, exist_ok=True)
     st = json.loads(state_file(root).read_text()) if state_file(root).exists() else {}
@@ -488,6 +504,15 @@ def cmd_stop(a):
 
 
 # ---------- per-agent loop ----------
+def on_board_branch(root):
+    """True if the board lives on its own branch origin/board (tasks.py board init), not in tasks/ on main.
+    As tasks.py's board_loc(): origin/board has tasks/ and the upstream (main) no longer has, so a stray
+    branch `board` made from an unmigrated main does not count."""
+    sh("git", "fetch", "-q", "origin", cwd=root)
+    has = lambda rev: sh("git", "rev-parse", "--verify", "-q", rev, cwd=root).returncode == 0
+    return has("refs/remotes/origin/board:tasks") and not has("@{u}:tasks")
+
+
 def import_tasks(clone):
     """The tasks.py next to this agents.py (same checkout, so the same version), working on `clone` via
     TASKS_ROOT. Not the clone's own copy: a clone that is behind main has an older tasks.py, and the runner
