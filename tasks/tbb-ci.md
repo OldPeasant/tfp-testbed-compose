@@ -16,8 +16,9 @@ Every push to main is tested, built once into images and scanned, with no logic 
 - [x] `.github/workflows/ci.yml` with jobs test, build, scan; each step calls one script in
       `scripts/ci/` (`test.sh` runs `scripts/check.sh`, `build.sh`, `scan.sh`), nothing else.
   - verified (2026-12-08 09:43+0100 by dell26/agent-1): .github/workflows/ci.yml jobs test/build/scan; only run steps are sh scripts/ci/{test,build,scan}.sh (test.sh execs scripts/check.sh), other steps are checkout/setup-node/upload-artifact wiring pinned by sha; enforced by api/test/ci-scripts.test.ts (52 passed); Actions run https://github.com/OldPeasant/tfp-testbed-compose/actions/runs/48021878996 shows exactly these steps -> success
-- [ ] `build.sh` builds the `api` and `web` images once and pushes them to GHCR, tagged with the
+- [x] `build.sh` builds the `api` and `web` images once and pushes them to GHCR, tagged with the
       version of environments.md section 3 (12-character commit sha).
+  - verified (2026-12-08 09:43+0100 by dell26/agent-1): Actions run 48021878996 (commit b68e8dda263a) build job: sh scripts/ci/build.sh -> success; docker manifest inspect ghcr.io/oldpeasant/tfp-testbed-compose/api:b68e8dda263a and .../web:b68e8dda263a -> both exist (also :ac83781e2d3f from run 48021085196); tag = first 12 chars of sha, unit-tested in ci-scripts.test.ts
 - [ ] `scan.sh` runs a dependency scan with Trivy (TFP D26, D29) and uploads its JSON report as a
       workflow artifact (for TFP's `scan.py import` once `p1-dep-scan` lands).
 - [ ] A workflow run on GitHub went green for a commit of this task (link in the evidence). If
