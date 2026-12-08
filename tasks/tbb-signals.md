@@ -1,11 +1,11 @@
 ---
 title: Traces, metrics and JSON logs as specified
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [tbb-api]
 touches: [api/src,api/test]
 prio: 1
-lease_until: 2026-12-08T09:15:46Z
+lease_until: 
 ---
 ## Goal
 
@@ -35,3 +35,4 @@ both test bed projects.
 - ASSUMPTION (2026-12-08 09:43+0100 by dell26/agent-2): Error log lines use a nested object error: {type, message, stack} (Loki's json parser flattens it to error_type etc.); startup line msg 'started' carries settings: {APP_ENV, APP_VERSION, ..., PORT, LOG_LEVEL, CORS_ORIGINS, OTEL_EXPORTER_OTLP_ENDPOINT} keyed by setting name; migrate/seed runs log msg 'migrate'/'seed'
 - ASSUMPTION (2026-12-08 09:43+0100 by dell26/agent-2): An invalid LOG_LEVEL refuses startup (exit 1, message naming LOG_LEVEL), like invalid FAULT_* values; LOG_LEVEL is case-insensitive
 - ASSUMPTION (2026-12-08 09:43+0100 by dell26/agent-2): Traces are always created and sampled (so log lines carry trace ids) even without OTEL_EXPORTER_OTLP_ENDPOINT; only the export is off then
+- done by dell26/agent-2: `sh scripts/check.sh` passed in 16s on 0a1f4e0ca; criteria verified 5/5
