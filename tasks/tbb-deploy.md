@@ -17,8 +17,9 @@ describes, driven by TFP's harness (`testbed/deploy b <env> <version>`).
       (`--if-empty`), `api`, `web` and the dependency order of environments.md section 5; `api`
       also on the external network `tfp-testbed-obs`.
   - verified (2026-12-08 09:56+0100 by dell26/agent-1): deploy/compose.yaml: db postgres:17-alpine + pg_isready healthcheck + volume db-data, migrate (db healthy) -> seed --if-empty (migrate completed) -> api (seed completed), web; api on default + external tfp-testbed-obs. docker compose up -d --wait for 3 projects -> all healthy, migrate/seed Exited 0; docker ps shows api on <proj>_default,tfp-testbed-obs; api/test/deploy-compose.test.ts (docker compose config --format json assertions) -> 62 passed
-- [ ] `deploy/dev.env`, `qa.env`, `prod.env` with the ports and settings of environments.md sections
+- [x] `deploy/dev.env`, `qa.env`, `prod.env` with the ports and settings of environments.md sections
       2 and 4, all faults off; the version only comes from the deploy (`APP_VERSION`).
+  - verified (2026-12-08 09:56+0100 by dell26/agent-1): deploy/{dev,qa,prod}.env: APP_ENV, BASE_URL 818x, CORS_ORIGINS 819x, API_BASE_URL, LOG_LEVEL=info, ports 818x/819x/548x, FAULT_* 0/all, no APP_VERSION/APP_COMMIT (version from shell or --env-file of the deploy; compose fails with :? without it); asserted in deploy-compose.test.ts -> passed; live: curl /config.js on 8191/8192/8193 -> API_BASE_URL 8181/8182/8183
 - [ ] All three environments up at the same time as separate compose projects, isolated (own
       network, volume, ports): `curl localhost:818<1|2|3>/version` reports the version and env,
       `/r/seed-001` redirects, the frontend on `819<1|2|3>` lists links. Use TFP's `testbed/deploy`
