@@ -25,7 +25,8 @@ Every push to main is tested, built once into images and scanned, with no logic 
 - [x] A workflow run on GitHub went green for a commit of this task (link in the evidence). If
       Actions or GHCR isn't available to the project, hold with that note.
   - verified (2026-12-08 09:44+0100 by dell26/agent-1): Green runs on wip/tbb-ci: https://github.com/OldPeasant/tfp-testbed-compose/actions/runs/48021878996 (b68e8dda263a, final scripts/workflow; test, build, scan all success) and https://github.com/OldPeasant/tfp-testbed-compose/actions/runs/48021085196 (ac83781e2d3f) -> success
-- [ ] Runtime versions in CI (Node, Postgres for tests) are the ones the check uses.
+- [x] Runtime versions in CI (Node, Postgres for tests) are the ones the check uses.
+  - verified (2026-12-08 09:44+0100 by dell26/agent-1): CI test job: actions/setup-node node-version-file .nvmrc (24, same as .nvmrc/engines used locally) and runs scripts/check.sh unchanged, whose API tests start postgres:17-alpine (api/test/setup.ts) exactly as .taskcheck does; asserted in ci-scripts.test.ts; run 48021878996 test job -> success
 - ASSUMPTION (2026-12-08 09:32+0100 by dell26/agent-1): CI also runs on push to wip/** (not only main), so a task's work is tested/built/scanned before done pushes it to main; build pushes ghcr.io/<owner>/<repo>/{api,web}:<12-char sha> for those commits too (immutable sha tags, harmless)
 - ASSUMPTION (2026-12-08 09:32+0100 by dell26/agent-1): Workflow steps besides the scripts are only the unavoidable actions wiring (checkout, setup-node with .nvmrc, upload-artifact for the Trivy report); no inline logic
 - ASSUMPTION (2026-12-08 09:33+0100 by dell26/agent-1): Trivy dependency scan is report-only (SCAN_EXIT_CODE=0 default): it never fails CI; gating on findings is left to TFP scan.py import / p1-dep-scan. Trivy runs as container aquasec/trivy:0.77.0 pinned by digest (no trivy-action, given the 2026 trivy-action tag compromise)
