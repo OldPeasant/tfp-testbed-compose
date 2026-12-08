@@ -17,13 +17,21 @@ const SHA = "0123456789abcdef0123456789abcdef01234567"; // fictitious 40-char co
 const dirs: string[] = [];
 
 // Records every call as one line of tab-separated arguments; `login` also records stdin.
-// FAKE_DOCKER_FAIL=<subcommand> makes that subcommand fail; `run` prints a fake Trivy report.
+// FAKE_DOCKER_FAIL=<subcommand> makes that subcommand fail; `run` prints a fake Trivy report and
+// exits with FAKE_DOCKER_RUN_EXIT (default 0; Trivy's --exit-code status when it finds something).
+// `manifest inspect <ref>` finds only the refs listed (space-separated) in FAKE_DOCKER_EXISTING.
 const FAKE_DOCKER = `#!/bin/sh
 sub="$1"
 { printf '%s' "$1"; shift; for a in "$@"; do printf '\\t%s' "$a"; done; printf '\\n'; } >> "$FAKE_DOCKER_LOG"
 if [ "$sub" = login ]; then printf 'stdin=%s\\n' "$(cat)" >> "$FAKE_DOCKER_LOG"; fi
 if [ "\${FAKE_DOCKER_FAIL:-}" = "$sub" ]; then echo "fake docker: $sub failed" >&2; exit 1; fi
-if [ "$sub" = run ]; then printf '{"SchemaVersion":2,"Results":[]}'; fi
+if [ "$sub" = manifest ]; then
+  for ref in \${FAKE_DOCKER_EXISTING:-}; do
+    if [ "$ref" = "$2" ]; then echo '{"fake":"manifest"}'; exit 0; fi
+  done
+  echo "no such manifest: $2" >&2; exit 1
+fi
+if [ "$sub" = run ]; then printf '{"SchemaVersion":2,"Results":[]}'; exit "\${FAKE_DOCKER_RUN_EXIT:-0}"; fi
 exit 0
 `;
 
@@ -130,7 +138,51 @@ describe("scripts/ci/build.sh", () => {
       ["push", "ghcr.io/example-org/short-links/api:0123456789ab"],
       ["push", "ghcr.io/example-org/short-links/web:0123456789ab"],
     ]);
-    expect(r.calls.map((c) => c[0])).toEqual(["login", "build", "push", "build", "push"]);
+    expect(r.calls.map((c) => c[0])).toEqual([
+      "login", "manifest", "build", "push", "manifest", "build", "push",
+    ]);
+    expect(sub(r, "manifest")).toEqual([
+      ["manifest", "inspect", "ghcr.io/example-org/short-links/api:0123456789ab"],
+      ["manifest", "inspect", "ghcr.io/example-org/short-links/web:0123456789ab"],
+    ]);
+  });
+
+  it("build once: a version tag that already exists in the registry is neither rebuilt nor pushed", () => {
+    const r = runScript(sandbox(), "build.sh", {
+      COMMIT: SHA, IMAGE_PREFIX: "ghcr.io/example-org/x",
+      FAKE_DOCKER_EXISTING: "ghcr.io/example-org/x/api:0123456789ab",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("build: ghcr.io/example-org/x/api:0123456789ab exists, skipped");
+    expect(sub(r, "build").map((b) => arg(b, "-t"))).toEqual(["ghcr.io/example-org/x/web:0123456789ab"]);
+    expect(sub(r, "push")).toEqual([["push", "ghcr.io/example-org/x/web:0123456789ab"]]);
+    expect(r.stdout).toContain("build: ok (0123456789ab)");
+  });
+
+  it("build once: nothing is built or pushed when both tags exist", () => {
+    const r = runScript(sandbox(), "build.sh", {
+      COMMIT: SHA, IMAGE_PREFIX: "ghcr.io/example-org/x",
+      FAKE_DOCKER_EXISTING: "ghcr.io/example-org/x/api:0123456789ab ghcr.io/example-org/x/web:0123456789ab",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sub(r, "build")).toEqual([]);
+    expect(sub(r, "push")).toEqual([]);
+  });
+
+  it("PUSH=0 does not query the registry: it always builds", () => {
+    const r = runScript(sandbox(), "build.sh", {
+      ...ghEnv, FAKE_DOCKER_EXISTING: "ghcr.io/example-org/short-links/api:0123456789ab",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sub(r, "manifest")).toEqual([]);
+    expect(sub(r, "build")).toHaveLength(2);
+  });
+
+  it.each(["true", "yes", "2", "01"])("refuses PUSH=%s (exit 2, nothing run)", (push) => {
+    const r = runScript(sandbox(), "build.sh", { ...ghEnv, PUSH: push });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("PUSH must be 0 or 1");
+    expect(r.calls).toEqual([]);
   });
 
   it("REGISTRY_TOKEN/REGISTRY_USER win over the GitHub defaults; the registry comes from IMAGE_PREFIX", () => {
@@ -182,6 +234,47 @@ describe("scripts/ci/build.sh", () => {
     const r = runScript(sb, "build.sh", { IMAGE_PREFIX: "ghcr.io/example-org/x", PUSH: "0" });
     expect(r.status, r.stderr).toBe(0);
     expect(arg(sub(r, "build")[0] ?? [], "-t")).toBe(`ghcr.io/example-org/x/api:${head.slice(0, 12)}`);
+  });
+
+  /** Makes the sandbox a git repo with one commit; `clean` ignores every file. Returns HEAD. */
+  function gitRepo(sb: Sandbox, clean: boolean): string {
+    const git = (...args: string[]): string => execFileSync("git", ["-C", sb.root,
+      "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { encoding: "utf8" });
+    git("init", "-q");
+    if (clean) {
+      writeFileSync(join(sb.root, ".gitignore"), "*\n");
+      git("add", "-f", ".gitignore");
+    }
+    git("commit", "-q", "--allow-empty", "-m", "fixture");
+    return git("rev-parse", "HEAD").trim();
+  }
+
+  it("PUSH=1 with the sha from git rev-parse HEAD refuses a dirty working tree (exit 2)", () => {
+    const sb = sandbox();
+    gitRepo(sb, false); // the copied scripts/ and fakebin/ are untracked: dirty
+    const r = runScript(sb, "build.sh", { IMAGE_PREFIX: "ghcr.io/example-org/x" });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("working tree is dirty");
+    expect(r.calls).toEqual([]);
+  });
+
+  it("PUSH=1 with the sha from git rev-parse HEAD builds and pushes a clean working tree", () => {
+    const sb = sandbox();
+    const head = gitRepo(sb, true);
+    const r = runScript(sb, "build.sh", { IMAGE_PREFIX: "ghcr.io/example-org/x" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sub(r, "push").map((p) => p[1])).toEqual([
+      `ghcr.io/example-org/x/api:${head.slice(0, 12)}`,
+      `ghcr.io/example-org/x/web:${head.slice(0, 12)}`,
+    ]);
+  });
+
+  it.each(["COMMIT", "GITHUB_SHA"])("does not check the working tree when %s is set", (name) => {
+    const sb = sandbox();
+    gitRepo(sb, false); // dirty
+    const r = runScript(sb, "build.sh", { [name]: SHA, IMAGE_PREFIX: "ghcr.io/example-org/x" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sub(r, "push")).toHaveLength(2);
   });
 
   it.each([
@@ -276,11 +369,22 @@ describe("scripts/ci/scan.sh", () => {
     },
   );
 
+  it("SCAN_EXIT_CODE!=0 with findings: keeps the report and exits with Trivy's status", () => {
+    const sb = sandbox();
+    const r = runScript(sb, "scan.sh", { SCAN_EXIT_CODE: "3", FAKE_DOCKER_RUN_EXIT: "3" });
+    expect(r.status).toBe(3);
+    const report = join(sb.root, "reports", "trivy-deps.json");
+    expect(JSON.parse(readFileSync(report, "utf8"))).toEqual({ SchemaVersion: 2, Results: [] });
+    expect(existsSync(`${report}.tmp`)).toBe(false);
+    expect(r.stdout).not.toContain("scan: ok");
+  });
+
   it("fails when Trivy fails and does not leave a report behind", () => {
     const sb = sandbox();
     const r = runScript(sb, "scan.sh", { FAKE_DOCKER_FAIL: "run" });
     expect(r.status).not.toBe(0);
     expect(existsSync(join(sb.root, "reports", "trivy-deps.json"))).toBe(false);
+    expect(existsSync(join(sb.root, "reports", "trivy-deps.json.tmp"))).toBe(false);
     expect(r.stdout).not.toContain("scan: ok");
   });
 });
@@ -297,6 +401,18 @@ describe(".github/workflows/ci.yml (thin)", () => {
   it("every run step calls exactly one script in scripts/ci/ and nothing else", () => {
     const runs = [...workflow.matchAll(/^\s*(?:- )?run:\s*(.*)$/gm)].map((m) => m[1]?.trim());
     expect(runs).toEqual(["sh scripts/ci/test.sh", "sh scripts/ci/build.sh", "sh scripts/ci/scan.sh"]);
+  });
+
+  it("pins every action by full commit sha", () => {
+    const uses = [...workflow.matchAll(/^\s*(?:- )?uses:\s*(\S+)/gm)].map((m) => m[1]);
+    expect(uses).toHaveLength(5); // checkout x3, setup-node, upload-artifact
+    for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+  });
+
+  it("serialises the build job per commit sha (wip/<id> and main runs of one sha do not race)", () => {
+    const build = workflow.slice(workflow.search(/^ {2}build:\s*$/m), workflow.search(/^ {2}scan:\s*$/m));
+    expect(build).toMatch(/concurrency:\s*\n\s+group:\s*build-\$\{\{ github\.sha \}\}/);
+    expect(build).toMatch(/cancel-in-progress:\s*false/);
   });
 
   it("uses Node from .nvmrc, the same as the check", () => {

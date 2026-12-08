@@ -27,7 +27,10 @@ echo "scan: trivy fs (dependencies) -> $SCAN_REPORT"
 # The repo is mounted read-only (SELinux labels left alone); the report goes to stdout, so it is
 # owned by the caller, logs go to stderr. node_modules is skipped: the lockfile is the source of
 # truth (and CI does not install for this job).
+# With SCAN_EXIT_CODE != 0, Trivy exits non-zero on findings but still writes the report: keep it
+# and propagate the status. A failure without output leaves no report.
 tmp="$SCAN_REPORT.tmp"
+status=0
 "$CLI" run --rm --security-opt label=disable \
   -v "$PWD:/src:ro" \
   -v trivy-cache:/root/.cache/trivy \
@@ -38,7 +41,17 @@ tmp="$SCAN_REPORT.tmp"
   --severity "$SCAN_SEVERITY" \
   --exit-code "$SCAN_EXIT_CODE" \
   --format json \
-  /src > "$tmp"
-mv "$tmp" "$SCAN_REPORT"
+  /src > "$tmp" || status=$?
+if [ -s "$tmp" ]; then
+  mv "$tmp" "$SCAN_REPORT"
+else
+  rm -f "$tmp"
+  [ "$status" -ne 0 ] || status=1
+  echo "scan: Trivy wrote no report" >&2
+fi
+if [ "$status" -ne 0 ]; then
+  echo "scan: Trivy exited with status $status" >&2
+  exit "$status"
+fi
 
 echo "scan: ok ($SCAN_REPORT)"
