@@ -25,3 +25,4 @@ both test bed projects.
 - [ ] `sh .taskcheck` passes.
 - ASSUMPTION (2026-12-08 09:42+0100 by dell26/agent-2): Spans are created by the app (Fastify hooks, timedQuery, link.resolve) with @opentelemetry/sdk-trace 3.x + OTLP/HTTP exporter, not by the auto-instrumentation packages (http/fastify/pg) SPEC.md lists: those need ESM loader hooks and would produce other span names; manual spans give exactly the names/attributes of section 6
 - ASSUMPTION (2026-12-08 09:43+0100 by dell26/agent-2): Metric label 'method' is lowercase (get, post), following section 6 'label values are lowercase'; span names keep the uppercase method (GET /r/{slug}) per OTel semconv
+- ASSUMPTION (2026-12-08 09:43+0100 by dell26/agent-2): Server spans of unknown paths are named by the method only and have no http.route (OTel semconv); the metric/log route is 'unmatched'
