@@ -20,9 +20,10 @@ both test bed projects.
 - [x] `GET /metrics` with every metric of section 6 (names, types, labels, buckets, route
       templates, excluded paths); a test checks it.
   - verified (2026-12-08 09:58+0100 by dell26/agent-2): signals.test.ts 'GET /metrics' suite -> pass: all 8 metrics with TYPE, label sets, fixed label values, buckets 0.005..10,+Inf for both histograms, route templates incl. unmatched, /metrics /healthz /readyz not counted; cli.test.ts real 'shortlinks serve' process scrape shows http_server_requests_total{method="get",route="/version",status="200"} 1
-- [ ] JSON logs (pino) on stdout with exactly the field names of section 6 (`ts`, `level` as a
+- [x] JSON logs (pino) on stdout with exactly the field names of section 6 (`ts`, `level` as a
       word, `msg`, ...), `trace_id`/`span_id` inside requests, no secrets; a test checks a request
       log line.
+  - verified (2026-12-08 09:58+0100 by dell26/agent-2): signals.test.ts 'JSON logs' + cli.test.ts process tests -> pass: request line has exactly ts(ISO ms), level word, msg, service, version, env, project, trace_id/span_id (= server span), method, route, path, status, duration_ms; real serve process stdout is only JSON lines (started, request) and never contains DATABASE_URL password; error lines carry error.type/message/stack
 - [ ] `GET /version` returns `APP_VERSION`, `APP_COMMIT`, `APP_ENV`, `TESTBED_PROJECT`.
 - [ ] `sh .taskcheck` passes.
 - ASSUMPTION (2026-12-08 09:42+0100 by dell26/agent-2): Spans are created by the app (Fastify hooks, timedQuery, link.resolve) with @opentelemetry/sdk-trace 3.x + OTLP/HTTP exporter, not by the auto-instrumentation packages (http/fastify/pg) SPEC.md lists: those need ESM loader hooks and would produce other span names; manual spans give exactly the names/attributes of section 6
