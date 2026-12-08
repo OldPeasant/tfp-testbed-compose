@@ -1,0 +1,31 @@
+{
+  "name": "tfp-testbed-compose",
+  "private": true,
+  "type": "module",
+  "description": "Short links demo app (TFP test bed, project b)",
+  "workspaces": [
+    "api",
+    "web"
+  ],
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspaces",
+    "coverage": "npm run coverage --workspaces",
+    "build": "npm run build --workspaces",
+    "check": "sh scripts/check.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

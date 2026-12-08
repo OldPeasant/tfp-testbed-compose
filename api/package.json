@@ -1,0 +1,28 @@
+{
+  "name": "@testbed/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Short links API and the shortlinks CLI",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "bin": {
+    "shortlinks": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "cli": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15"
+  }
+}

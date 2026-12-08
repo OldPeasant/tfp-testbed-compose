@@ -1,11 +1,21 @@
 #!/bin/sh
-# Project check, run by .taskcheck (tasks.py done) and by CI.
-# Skeleton version: the repo has no app yet, so it only checks the setup files and the board.
-# The scaffold task replaces this with lint + tests (keep it < 2 min).
+# Project check, run by .taskcheck (tasks.py done) and by CI: board, lint, typecheck and tests of
+# both workspaces. The API tests start a disposable Postgres container (needs Docker). Keep < 2 min.
 set -eu
 cd "$(dirname "$0")/.."
-for f in SPEC.md AGENTS.md docs/testbed-spec.md docs/testbed-environments.md tasks.py; do
-  [ -f "$f" ] || { echo "check: missing $f"; exit 1; }
-done
+
 python3 tasks.py check
-echo "check: skeleton ok (no app yet)"
+
+# Clean clone (or a changed lockfile): install exactly what package-lock.json says.
+if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  echo "check: npm ci"
+  npm ci --no-audit --no-fund
+fi
+
+echo "check: lint"
+npx eslint .
+echo "check: typecheck"
+npm run --silent typecheck --workspaces
+echo "check: tests"
+npm run --silent test --workspaces
+echo "check: ok"

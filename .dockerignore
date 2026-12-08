@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.idea
+.claude
+tasks
+reviews
+*.py
+board.html
+BOARD.md
