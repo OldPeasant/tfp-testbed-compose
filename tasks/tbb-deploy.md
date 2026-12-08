@@ -24,3 +24,4 @@ describes, driven by TFP's harness (`testbed/deploy b <env> <version>`).
       if it exists (`tb-harness`), otherwise the documented `docker compose` command, and say which.
 - [ ] Redeploying the same version with `FAULT_ERROR_RATE=1` on QA makes `/r/seed-001` answer 500
       on QA only.
+- ASSUMPTION (2026-12-08 09:49+0100 by dell26/agent-1): tb-harness (testbed/deploy) is not available in this clone, and the shared stack is not running: verified with the documented docker compose command (via scripts/deploy/up.sh and docker compose --env-file deploy/<env>.env --env-file <version file>), with images built locally from a clean commit and not pushed, and the external network tfp-testbed-obs created by hand for the test and removed afterwards
