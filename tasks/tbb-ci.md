@@ -1,11 +1,11 @@
 ---
 title: GitHub Actions workflow (thin)
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [tbb-scaffold]
 touches: [.github/workflows,scripts/ci]
 prio: 2
-lease_until: 2026-12-08T09:00:37Z
+lease_until: 
 ---
 ## Goal
 
@@ -31,3 +31,4 @@ Every push to main is tested, built once into images and scanned, with no logic 
 - ASSUMPTION (2026-12-08 09:32+0100 by dell26/agent-1): Workflow steps besides the scripts are only the unavoidable actions wiring (checkout, setup-node with .nvmrc, upload-artifact for the Trivy report); no inline logic
 - ASSUMPTION (2026-12-08 09:33+0100 by dell26/agent-1): Trivy dependency scan is report-only (SCAN_EXIT_CODE=0 default): it never fails CI; gating on findings is left to TFP scan.py import / p1-dep-scan. Trivy runs as container aquasec/trivy:0.77.0 pinned by digest (no trivy-action, given the 2026 trivy-action tag compromise)
 - ASSUMPTION (2026-12-08 09:33+0100 by dell26/agent-1): build job needs test (no images from a failing commit); scan runs in parallel on the lockfile, independent of the images
+- done by dell26/agent-1: `sh scripts/check.sh` passed in 10s on a311f490e; criteria verified 5/5
