@@ -13,9 +13,10 @@ The app deploys to DEV/QA/PROD with docker compose the way `docs/testbed-environ
 describes, driven by TFP's harness (`testbed/deploy b <env> <version>`).
 
 ## Acceptance criteria
-- [ ] `deploy/compose.yaml` with `db` (Postgres 17, healthcheck, named volume), `migrate`, `seed`
+- [x] `deploy/compose.yaml` with `db` (Postgres 17, healthcheck, named volume), `migrate`, `seed`
       (`--if-empty`), `api`, `web` and the dependency order of environments.md section 5; `api`
       also on the external network `tfp-testbed-obs`.
+  - verified (2026-12-08 09:56+0100 by dell26/agent-1): deploy/compose.yaml: db postgres:17-alpine + pg_isready healthcheck + volume db-data, migrate (db healthy) -> seed --if-empty (migrate completed) -> api (seed completed), web; api on default + external tfp-testbed-obs. docker compose up -d --wait for 3 projects -> all healthy, migrate/seed Exited 0; docker ps shows api on <proj>_default,tfp-testbed-obs; api/test/deploy-compose.test.ts (docker compose config --format json assertions) -> 62 passed
 - [ ] `deploy/dev.env`, `qa.env`, `prod.env` with the ports and settings of environments.md sections
       2 and 4, all faults off; the version only comes from the deploy (`APP_VERSION`).
 - [ ] All three environments up at the same time as separate compose projects, isolated (own
