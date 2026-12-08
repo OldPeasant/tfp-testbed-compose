@@ -174,6 +174,28 @@ describe("shortlinks CLI process", () => {
     expect(result.code).toBe(0);
   });
 
+  // TW-5 / CR-8 (fifth test pass): maxParamLength is set via routerOptions, so starting the server
+  // writes no Fastify deprecation warning (FSTDEP022) or any other process warning to stderr. Fastify
+  // warns only once per process, so this runs in a fresh process instead of the shared test worker.
+  it("serve starts without a Fastify deprecation or other process warning on stderr", async () => {
+    const port = await freePort();
+    let stop: () => void = () => undefined;
+    const done = runCli(["serve"], { env: { PORT: String(port) }, onStart: (kill) => (stop = kill) });
+    try {
+      await getWhenUp(`http://127.0.0.1:${port}/healthz`);
+      // The routerOptions limit is in effect in this process: an over-long slug is routed, so a wrong
+      // method is 405 (with the default limit of 100 it would be the 404 fallback). No database needed.
+      const res = await fetch(`http://127.0.0.1:${port}/r/${"w".repeat(101)}`, { method: "DELETE" });
+      expect(res.status).toBe(405);
+      expect(res.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+    } finally {
+      stop();
+    }
+    const result = await done;
+    expect(result.code).toBe(0);
+    expect(result.stderr).not.toMatch(/FSTDEP|FastifyWarning|DeprecationWarning|Warning:/);
+  });
+
   it("serve with an invalid PORT exits 1 with the reason on stderr", async () => {
     const result = await runCli(["serve"], { env: { PORT: "99999" } });
     expect(result.code).toBe(1);
