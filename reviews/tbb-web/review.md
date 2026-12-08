@@ -4,23 +4,23 @@ Date: 2026-12-08
 
 Task: tbb-web - Static frontend (list, create, stats)
 
-Scope: `git diff ed98c13 HEAD -- web docs eslint.config.js package.json reviews/tbb-web/browser` (plus `package-lock.json`, checked for the `happy-dom` addition). Committed changes only; the untracked `.apiwt/`, `browsercheck/` and `run-api.sh` were ignored.
+Scope: final re-review of the whole task, `git diff ed98c13 HEAD -- web docs eslint.config.js package.json`, final code at 3eaf31a. Committed changes only. The untracked `.apiwt/` directory was ignored. This review focused on round-2 fix commit 3eaf31a (CR-1, CR-2) and on any new problems it introduces. The rest of the task code is unchanged since the previous review at ded41a0/6f6d0a7, where it was reviewed in full.
 
 Requirements:
 - `tasks/tbb-web.md` acceptance criteria (committed version at HEAD)
 - `docs/testbed-spec.md` section 2 (API shapes, error body, paging, stats, "Frontend (b only)")
-- `docs/testbed-environments.md` (ports, `API_BASE_URL`, `CORS_ORIGINS`, one image per version)
-- `docs/ARCHITECTURE.md`, `AGENTS.md` project notes (Node 24, TS strict, Vitest, no logic in wiring files)
-- Parent instructions (focus: correctness, XSS/config injection, accessibility basics, maintainability)
-- Prior reports `reviews/tbb-web/tests.md`, `reviews/tbb-web/fixes.md`
+- `docs/testbed-environments.md` (`API_BASE_URL`, one image per version)
+- `docs/ARCHITECTURE.md`, `AGENTS.md` project notes
+- Parent instructions (final re-review, confirm CR-1/CR-2 fixes, report only validated findings)
+- Prior reports `reviews/tbb-web/review.md` (previous revision), `reviews/tbb-web/fixes.md` (rounds 1 and 2), `reviews/tbb-web/tests.md`
 
 Git range:
 - Branch: main
-- HEAD: ded41a0083d7decbe84f5c0d704a6fabecb9c573 (the parent named 1846d6c; `git diff 1846d6c HEAD` over the scoped paths is empty, so the code reviewed is identical)
+- HEAD: 3eaf31a31f002dcfabbdcbbde2ee779cb146de85
 - Base/start: ed98c13
-- Commits reviewed: 4 task commits (0a1344a views/client/config/tests, 6124942 test-writer tests and bar fix, 6dc9071 TW-1 fix, ded41a0 browser check evidence); the other commits in the range only touch `tasks/` (claim/verify/assume/heartbeat) or belong to tbb-api
+- Commits reviewed: 6 task code commits (0a1344a, 6124942, 6dc9071, ded41a0, 6f6d0a7, 3eaf31a). The other commits in the range only touch `tasks/` (claim/verify/assume/heartbeat) or belong to tbb-api.
 
-Summary: 0 P0, 0 P1, 0 P2, 2 P3
+Summary: 0 P0, 0 P1, 0 P2, 0 P3
 
 ## P0 Critical
 
@@ -36,30 +36,21 @@ None.
 
 ## P3 Low
 
-- [ ] **CR-1 | Field errors in the create form are linked only through `aria-errormessage`**
-    - File: `web/src/views/create.ts:35-36,89-94`
-    - Category: Quality (accessibility)
-    - Problem: For `invalid_url`, `invalid_slug` and `slug_taken` the message goes into `#url-error` / `#slug-error`, which have no live-region role, and the input gets `aria-invalid` plus `aria-errormessage` before it is focused. The error is not part of the input's `aria-describedby` (the slug input only describes `slug-help`). `aria-errormessage` is not announced by every screen reader/browser pair, so after focus moves to the field, some users hear "invalid" without the API's message.
-    - Why it matters: the criterion "shows ... the API's error message" is met visually, but assistive technology may not get the message reliably. The form-level error (`role="alert"`) does not have this problem.
-    - Suggested fix: also add the error box id to the input's `aria-describedby` while the error is shown (for the slug field next to `slug-help`), and remove it in `clearErrors`. Extend the existing test "shows an invalid slug at the slug field and focuses it" to check this.
+None.
 
-- [ ] **CR-2 | `main` is made focusable for route changes but never focused**
-    - File: `web/src/app.ts:61,79-89`; `web/src/style.css:132-134`
-    - Category: Quality (accessibility / dead setup)
-    - Problem: `mount` creates `<main id="content" tabindex="-1">` and the stylesheet hides its focus outline, which is the usual setup for moving focus to the content on a client-side route change. But `render()` only swaps `main`'s children and updates `document.title`, and nothing calls `main.focus()` (no `focus` call in `web/src` except `create.ts:94`). After a hash change from the nav or pager, keyboard and screen-reader focus stays on the link that was clicked, and nothing announces the new view.
-    - Why it matters: this is a small accessibility gap, and the `tabindex`/CSS setup looks intentional but has no effect.
-    - Suggested fix: on `hashchange` renders (not the first render), focus `main` (or the new view's `h1`) after `main.replaceChildren(view.el)`. Otherwise remove the unused `tabindex` and the `main:focus` rule.
+## Previous findings
+
+- **CR-1 (P3, field errors only in `aria-errormessage`): resolved.** In `web/src/views/create.ts:141-147`, `setDescribedBy` adds an id to `aria-describedby` or removes it. It keeps the other ids and does not add the same id twice. `showError` (line 96) adds the error box id, and `clearErrors` (line 74) removes it on every submit. With an error shown, the slug input reads `slug-help slug-error`. Afterwards it goes back to `slug-help`, and the url input loses the attribute. `aria-errormessage` is still set. The tests in `web/test/views-edge.test.ts` check the url error, the move of the error to the slug field, a repeated error (no duplicate id) and the cleanup after success.
+- **CR-2 (P3, `main` focusable but never focused): resolved.** In `web/src/app.ts:93-96`, the `hashchange` handler now calls `main.focus()` after the new view is in `main`, because `render()` calls `replaceChildren` synchronously. The first render and the public `render()` do not move focus. A new test checks both: focus stays on the page after mount and moves to `main` after navigating to `#/new`. No in-page fragment links (such as a skip link) exist that could trigger an unwanted route change plus focus move. All app links are hash routes from `router.ts`.
 
 ## Checked without findings
 
-- Acceptance criterion 1: three views without a UI framework. The list requests `limit=20&offset=(page-1)*20` and handles the pager, out-of-range pages and an empty list. Create shows the `short_url` or the API's `message`, mapped to a field by error code, with a guard against double submit. Stats shows `hits`, `last_hit_at` ("Never" for null) and 7 bars, with the last bar marked as today. Nothing beyond these views. API shapes and error handling match testbed-spec section 2.
-- XSS: every piece of API data goes through `h()` as text nodes or `setAttribute` (`web/src/dom.ts`). There is no `innerHTML`. The only API-controlled `href` is `short_url`, which the API builds from `BASE_URL`, and the user-supplied `url` is shown as text only. Config error messages are rendered as text too.
-- Config injection: `40-config-js.sh` refuses multi-line values and escapes `\`, `"` and `<`. The output is a standalone JS file. An unescaped CR would only cause a syntax error, and then the app shows "not configured". `readConfig` accepts only http/https URLs. `config.js` is served with `no-store`. The image copies the dist with `--chown=101` so the unprivileged entrypoint can rewrite it.
-- Out-of-order answers: each render builds a new view element and an old answer only writes into its detached element. A test covers both an older success and an older failure arriving last.
-- Loading and error states: the TW-1 fix (`.then().catch()`) makes every failure, including a render failure, end in an error box.
-- Tests: 75 Vitest tests (happy-dom) cover the client, paging, routing, config, error display and the start script, and run via `npm test --workspaces` in `scripts/check.sh`. The removed `main.test.ts`/`mount.test.ts` only tested the scaffold placeholder that this task replaced.
-- Evidence: criteria 2 and 4 have recorded, repeatable evidence (image build plus a run with two `API_BASE_URL` values; Playwright Chromium against the API image with baseline data). The screenshots in `reviews/tbb-web/browser/screenshots/` match the claims. Criteria 1 and 3 are not yet marked verified in the task file, which is left to the parent.
+- The round-2 diff is limited to `web/src/app.ts`, `web/src/views/create.ts`, `web/test/views-edge.test.ts` and `reviews/tbb-web/fixes.md`. It adds no new dependencies, makes no API contract changes and makes no scope changes.
+- Focus in the create view still moves to the field with the error (`input.focus()` after `setDescribedBy`). This does not conflict with the navigation focus, because form submission does not change the hash.
+- Acceptance criteria, XSS handling (text nodes and `setAttribute` only, no `innerHTML`), escaping of runtime config in `40-config-js.sh`, out-of-order answer handling, loading and error states (TW-1 fix) and the test coverage were reviewed at the previous revision and have not changed since. The conclusions in the previous review still hold.
+- Evidence: criteria 2 and 4 have recorded, repeatable evidence in `tasks/tbb-web.md`. Criteria 1 and 3 are not yet marked verified in the task file. Recording that evidence is the parent's job before `done`.
+- Not run by this reviewer: the Vitest suite. The command was denied in this session. `fixes.md` round 2 reports `npm test -w web` passing (79 tests), `npx eslint web` and `npm run -w web typecheck`. The parent should confirm this with `.taskcheck` once the untracked `.apiwt/` directory is moved out of the repo (it breaks `npx eslint .`, see `fixes.md` round 1).
 
 ## Review conclusion
 
-No material issues found. Both findings are optional low-priority accessibility improvements.
+No material issues found.

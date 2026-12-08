@@ -4,56 +4,58 @@ Date: 2026-12-08
 
 Task: tbb-web - Static frontend (list, create, stats)
 
-Scope: base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6` .. final code revision `1846d6c` as given by the parent worker (re-run after the TW-1 fix and the `style.css` bar row height change). HEAD moved several times during this pass (the agent runner rewrites the `tasks/` commits: seen `1846d6c`, `5e60d7796e776641dc911e4bc88881be2ffa76de`, `ded41a0083d7decbe84f5c0d704a6fabecb9c573`). The measured code is the same for all of them: `git rev-parse <rev>:web` = `ab0ec647b91fc12c70d867eb7a2a43c22ac5d554` for 1846d6c, 5e60d77 and ded41a0. Task-owned code commits (hashes as at 5e60d77): `d36aa79` (views, API client, /config.js, tests), `0f5052d` (more tests, bar chart row height), `c9d8766` (TW-1 fix in `list.ts`/`stats.ts`), `5e60d77` (browser check evidence under `reviews/`). Diff limited to `web/`, `docs/ARCHITECTURE.md`, `eslint.config.js`, `package-lock.json`. Uncommitted inputs at measurement: only `web/test/views-edge.test.ts` (2 tests added in this pass); the untracked `.apiwt/` worktree is not part of this task and was not touched.
+Scope: base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6` .. final code revision `3eaf31a31f002dcfabbdcbbde2ee779cb146de85` (HEAD at measurement), as given by the parent worker. This is the final re-run after the round 2 fixes (CR-1, CR-2, `reviews/tbb-web/fixes.md`). Task-owned code commits (`git log ed98c13..HEAD`): `0a1344a` (views, API client, /config.js, tests), `6124942` (more tests, bar chart row height), `6dc9071` (TW-1 fix in `list.ts`/`stats.ts`), `6f6d0a7` (TW-1 regression tests, reports), `3eaf31a` (CR-1 in `create.ts`, CR-2 in `app.ts`, tests). Diff limited to `web/`, `docs/ARCHITECTURE.md`, `eslint.config.js`, `package-lock.json`, `reviews/`. Uncommitted inputs at measurement: `web/test/views-edge.test.ts` (1 test added in this pass). `reviews/tbb-web/review.md` was also modified in the working tree by another helper (not by this one, not an input to the tests). The untracked `.apiwt/` worktree is not part of this task and was not touched.
 
 Requirements:
 - `tasks/tbb-web.md` acceptance criteria
 - `docs/testbed-spec.md` section 2 (API shapes, error body, paging, stats shape, "Frontend (b only)")
 - `AGENTS.md`, `docs/ARCHITECTURE.md` conventions (Vitest, happy-dom, `.taskcheck`)
-- Parent instructions: confirm the web suite passes after the TW-1 fix, add tests only if warranted, re-measure coverage with `npm run coverage -w web`
-- `reviews/tbb-web/fixes.md` (TW-1 fix description)
+- `reviews/tbb-web/review.md` findings CR-1, CR-2 and `reviews/tbb-web/fixes.md` round 2 (fix descriptions)
+- Parent instructions: check the CR-1/CR-2 tests suffice, add tests where needed, run web tests, typecheck, `npx eslint web`, re-measure coverage
 
 ## Test files changed
 
-- `web/test/views-edge.test.ts` (this pass: 2 tests added; earlier pass: new file)
-- Earlier pass, unchanged now: `web/test/api.test.ts`, `web/test/logic.test.ts`
+- `web/test/views-edge.test.ts` (this pass: 1 test added; earlier passes: new file, then 2 TW-1 tests)
+- Earlier passes, unchanged now: `web/test/api.test.ts`, `web/test/logic.test.ts`
 
 No existing test was changed, weakened, skipped or removed.
 
 ## Tests added or updated
 
-Count: 2 in this pass (75 tests before, 77 after); 34 in total by this helper across both passes (43 -> 77).
+Count: 1 in this pass (79 tests at 3eaf31a, 80 after).
 
-This pass: the TW-1 fix changes the contract of the views (a render failure now ends in the error box and `ready` resolves instead of rejecting). The original TW-1 tests only tolerate a rejection (`ready.catch(...)`) and check that some alert exists, so two stricter tests pin the fixed behavior:
-- `list view edge cases > resolves (no unhandled rejection) and shows the generic message for an answer of the wrong shape`
-- `stats view edge cases > resolves and shows the generic message and a way back for a stats answer of the wrong shape`
-
-The `style.css` change (bar row height) is visual only and not unit-testable; it is covered by the browser check (AC4).
+Review of the round 2 tests in 3eaf31a:
+- CR-1 (`aria-describedby` for field errors): "shows an invalid slug at the slug field and focuses it" (extended) and "links a field error through aria-describedby only while it is shown" cover adding the id to the url input (no prior ids), adding it next to `slug-help` on the slug input, moving the error between fields, no duplicate on a repeated error, and the cleanup after success (attribute removed from url, `slug-help` kept on slug). Sufficient; `create.ts` stays at 100% statements/branches/functions/lines.
+- CR-2 (focus `main` on navigation only): "moves focus to the content on navigation but not on the first render" covers the first render and the hashchange path. The fix also states that the public `render()` does not move focus, and focus must not move after `unmount`. Added in this pass:
+  - `app shell routing > does not move focus on an explicit render or on navigation after unmount`
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1 list view, paged 20 per page (offset, pager, 1/20/21/50 boundaries, out-of-range page, empty list, singular count) | `views.test.ts` list view; `views-edge.test.ts` "says 1 link in the singular", "shows exactly 20 rows and no next page at the 20-link boundary", "offers the last page when an in-range page comes back empty", "shows the loading state until the answer arrives"; `logic.test.ts` paging | `npm --prefix web test` | Pass |
-| AC1 create view shows the new short link or the API's error message (field errors, form error, network error, double submit, clearing old result/errors, text-only rendering) | `views.test.ts` create view; `views-edge.test.ts` create view edge cases, "maps API error codes to the form fields" | `npm --prefix web test` | Pass |
-| AC1 stats view: total, last hit, 7-day bars; errors shown | `views.test.ts` stats view; `views-edge.test.ts` "says 1 hit in the singular", "shows the error when the link lookup fails even though the stats answered", "shows the slug as text in the title while loading and on error" | `npm --prefix web test` | Pass |
-| Loading state ends after a failure, incl. a malformed 200 answer (TW-1) | `views-edge.test.ts` "ends the loading state with an error when the answer has the wrong shape", "ends the loading state with an error when the stats answer has the wrong shape", and the 2 new "resolves ... generic message" tests | `npm --prefix web test` | Pass (TW-1 fixed) |
-| App shell: routing on hash change, unmount, out-of-order answers (older success / older failure arriving last), invalid config | `views-edge.test.ts` app shell routing; `views.test.ts` app shell | `npm --prefix web test` | Pass |
-| AC2 `API_BASE_URL` read at runtime from `/config.js` written at container start | `config-js.test.ts` (writes, escapes, empty, newline); `logic.test.ts` readConfig | `npm --prefix web test` | Pass (script run with `sh` directly; the container start itself was not run by this helper) |
-| AC3 unit tests for the API client and view logic, in `.taskcheck` | `api.test.ts`, `logic.test.ts`, `views*.test.ts` | `npm --prefix web test`; `sh .taskcheck` | Unit tests Pass; `.taskcheck` Fail (lint error in untracked `.apiwt/`, not task code, see below) |
-| AC4 checked in a browser against a running API | none by this helper (parent's `reviews/tbb-web/browser/check.mjs` + screenshots) | not run | Not run: browser check is the parent worker's verification |
+| AC1 list view, paged 20 per page (offset, pager, 1/20/21/50 boundaries, out-of-range page, empty list, singular count) | `views.test.ts` list view; `views-edge.test.ts` list view edge cases; `logic.test.ts` paging | `npm test -w web` | Pass |
+| AC1 create view shows the new short link or the API's error message (field errors, form error, network error, double submit, clearing old result/errors, text-only rendering) | `views.test.ts` create view; `views-edge.test.ts` create view edge cases | `npm test -w web` | Pass |
+| CR-1 field errors linked via `aria-describedby` while shown, removed after | `views-edge.test.ts` "shows an invalid slug at the slug field and focuses it", "links a field error through aria-describedby only while it is shown" | `npm test -w web` | Pass |
+| AC1 stats view: total, last hit, 7-day bars; errors shown | `views.test.ts` stats view; `views-edge.test.ts` stats view edge cases | `npm test -w web` | Pass |
+| Loading state ends after a failure, incl. a malformed 200 answer (TW-1) | `views-edge.test.ts` "ends the loading state with an error when ... wrong shape" (2), "resolves ... generic message" (2) | `npm test -w web` | Pass |
+| App shell: routing on hash change, unmount, out-of-order answers, invalid config | `views-edge.test.ts` app shell routing; `views.test.ts` app shell | `npm test -w web` | Pass |
+| CR-2 focus moves to `main` on navigation, not on first render, explicit `render()` or after unmount | `views-edge.test.ts` "moves focus to the content on navigation but not on the first render", "does not move focus on an explicit render or on navigation after unmount" | `npm test -w web` | Pass |
+| AC2 `API_BASE_URL` read at runtime from `/config.js` written at container start | `config-js.test.ts`; `logic.test.ts` readConfig | `npm test -w web` | Pass (script run with `sh` directly; container start not run by this helper) |
+| AC3 unit tests for the API client and view logic, in `.taskcheck` | `api.test.ts`, `logic.test.ts`, `views*.test.ts`, `config-js.test.ts` | `npm test -w web` | Pass (`.taskcheck` not run in this pass, see below) |
+| AC4 checked in a browser against a running API | none by this helper (parent's `reviews/tbb-web/browser/check.mjs` + screenshots) | not run | Not run: browser check is the parent worker's verification; CR-1/CR-2 are attribute/focus changes checked here in happy-dom only |
 
 ## Focused test execution
 
 Command:
 
-`npm --prefix /home/eric/work/tfp-testbed-compose-agents/agent-1/web test` (vitest run)
+`npm test -w web` (vitest run, repo root)
 
 Result:
 
-Pass: 5 files, 77 passed, 0 failed.
+Pass: 5 files, 80 passed, 0 failed.
 
-`npx eslint web` (repo root) -> Pass (no output). `npm --prefix web run typecheck` (`tsc --noEmit`, includes `test/`) -> Pass.
+`npm run -w web typecheck` (`tsc --noEmit -p tsconfig.json`, includes `test/`) -> Pass (no errors).
+`npx eslint web` (repo root) -> Pass (no output).
 
 ## Full test execution
 
@@ -63,19 +65,19 @@ Command:
 
 Result:
 
-Pass: api workspace 33/33 passed; web workspace 77/77 passed.
+Pass: api workspace 3 files, 33/33 passed; web workspace 5 files, 80/80 passed.
 
 ## .taskcheck
 
 Result:
 
-Fail, for a reason outside this task. `sh .taskcheck` ran `npm ci`, then stopped at repo-wide lint with 2 `no-undef` errors in `/home/eric/work/tfp-testbed-compose-agents/agent-1/.apiwt/browsercheck/check.mjs` (lines 21, 24). `.apiwt/` is an untracked temporary worktree, not part of the task commits; the parent must remove it (or move it out of the repo) before running `.taskcheck` for `done`. Lint of the task code (`npx eslint web`), typecheck and all tests pass.
+Not run in this pass. In the previous pass `sh .taskcheck` failed only at repo-wide lint on the untracked `.apiwt/browsercheck/check.mjs` (2 `no-undef` errors), not on task code; `.apiwt/` is still present. The parent must remove it before running `.taskcheck` for `done`. Its task-relevant parts (lint of `web`, typecheck, all workspace tests) pass above.
 
 ## Bugs found
 
 None open.
 
-TW-1 (a 200 answer of the wrong shape left the list/stats view loading forever) from the previous pass is fixed by commit `c9d8766` (`list.ts`/`stats.ts` now use `.then(onSuccess).catch(onError)`). The two original TW-1 tests pass, and the two new tests confirm that `ready` resolves (no unhandled rejection in `app.ts` `void render()`) and that the generic `errorText` message is shown (with the "Back to all links" link on the stats view).
+TW-1 (fixed in `6dc9071`) stays fixed. CR-1 and CR-2 fixes in `3eaf31a` behave as described in `fixes.md`; no defect found in them.
 
 ## Coverage
 
@@ -85,35 +87,35 @@ Metric: whole-file coverage of task-changed production files.
 Changed-line coverage: not measured (every file in scope is new in this task except `web/src/main.ts`, which the existing config excludes, so whole-file coverage is close to changed-line coverage; no separate intersection was computed).
 
 Evidence:
-- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: `tbb-web`; base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6`; final code revision `1846d6c` given by the parent; HEAD at measurement `5e60d7796e776641dc911e4bc88881be2ffa76de`, later `ded41a0083d7decbe84f5c0d704a6fabecb9c573`; all three have `web/` tree `ab0ec647b91fc12c70d867eb7a2a43c22ac5d554`. Task commits listed under Scope, from `git log ed98c13..HEAD` and `git diff --stat ed98c13..HEAD`.
-- Source/test snapshot identifier (including uncommitted inputs): sha256 over `sha256sum web/src/*.ts web/src/views/*.ts web/src/style.css web/docker/40-config-js.sh web/test/*.ts` = `71454d1dc1c5db65726de2e9323dcf169db706604df805fcce06f0b15819e468`, identical before and after the coverage run. Only uncommitted input: `web/test/views-edge.test.ts` sha256 `5a71d03835a7ab1d1ac270156d6aa1870d738d0dbb9892a98f5c78392109e539`; production files equal HEAD.
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: `tbb-web`; base `ed98c13df85a3d1afc3208815cc61f388cf5f7f6`; HEAD `3eaf31a31f002dcfabbdcbbde2ee779cb146de85` (`HEAD:web` tree `98edcc093198d1e3bd9f294287d186ed9a5c55da`); commits listed under Scope, from `git log ed98c13..HEAD` and the parent's instructions.
+- Source/test snapshot identifier (including uncommitted inputs): sha256 over `sha256sum web/src/*.ts web/src/views/*.ts web/src/style.css web/docker/40-config-js.sh web/test/*.ts` = `c152618ffd667de84fab03a6d377de5fe130509caffcd088e38762622841e8b8`, identical before and after the coverage run. Only uncommitted input: `web/test/views-edge.test.ts` sha256 `28659e7f9517d5f06f70e9d36963cc1af407ad12e2ff84de0251b904e50d3ddf`; production files equal HEAD.
 - Exact included files: `web/src/{api,app,config,dom,format,paging,router}.ts`, `web/src/views/{common,create,list,stats}.ts`. Excluded: `web/src/main.ts` (excluded by the existing `vite.config.ts` coverage config; entry point exercised only in a browser), `web/src/style.css` (not executable), `web/docker/40-config-js.sh` (shell, not instrumentable by v8; covered behaviorally by `config-js.test.ts`), `web/docker/default.conf`, `web/Dockerfile`, `web/index.html`, `web/public/config.js`, `web/vite.config.ts` (configuration). No scoped file is missing from the report.
-- Provider/version, command, working directory, and test selection: `@vitest/coverage-v8` via vitest 5.1.2; `npm run coverage` in `web/` (`vitest run --coverage`, same as `npm run coverage -w web`); all tests, 77 passed, none skipped or filtered.
-- Run start/completion time and exit status: started 09:12:09 (+0100), duration 448 ms, exit 0.
-- Generated report paths and report hashes/run identifier: `web/coverage/coverage-summary.json` (mtime 2026-12-08 09:12:09.686), sha256 `151578b28fb520f6b358a553596a59b9f1011533a99f2e29bcdf945961f9e396`, plus `web/coverage/index.html` (Git-ignored). The hash equals the previous pass's filtered run because the counters are identical; the file was regenerated by this run (mtime).
-- Evidence outputs are fresh and inputs stayed unchanged: yes (report mtime from this run; snapshot hash unchanged across the run).
-- Final run after latest test additions and production fixes: yes (after the TW-1 fix `c9d8766`, the `style.css` change and the 2 tests added in this pass).
+- Provider/version, command, working directory, and test selection: `@vitest/coverage-v8` via vitest 5.1.2; `npm run coverage -w web` from the repo root (`vitest run --coverage` in `web/`); all tests, 80 passed, none skipped or filtered.
+- Run start/completion time and exit status: started 09:15:26 (+0100), duration 394 ms, exit 0 (all tests passed, summary printed).
+- Generated report paths and report hashes/run identifier: `web/coverage/coverage-summary.json` (mtime 2026-12-08 09:15:27.202), sha256 `16543a126e70657cf0eaf61d1af0d32b058d957f8467982ec5949ec599f1e19f`, plus `web/coverage/index.html` (Git-ignored).
+- Evidence outputs are fresh and inputs stayed unchanged: yes (report mtime from this run, hash differs from the previous pass; snapshot hash unchanged across the run).
+- Final run after latest test additions and production fixes: yes (after `3eaf31a` and the test added in this pass).
 
 Values below use covered/total (percentage); zero-denominator or unsupported metrics are N/A.
 
 | Changed file | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
 | `web/src/api.ts` | 32/32 (100%) | 20/20 (100%) | 9/9 (100%) | 29/29 (100%) |
-| `web/src/app.ts` | 31/32 (96.87%) | 8/9 (88.88%) | 6/7 (85.71%) | 28/28 (100%) |
+| `web/src/app.ts` | 32/33 (96.97%) | 8/9 (88.89%) | 6/7 (85.71%) | 29/29 (100%) |
 | `web/src/config.ts` | 9/9 (100%) | 12/12 (100%) | 1/1 (100%) | 9/9 (100%) |
 | `web/src/dom.ts` | 10/10 (100%) | 15/15 (100%) | 1/1 (100%) | 8/8 (100%) |
 | `web/src/format.ts` | 22/22 (100%) | 10/10 (100%) | 7/7 (100%) | 17/17 (100%) |
 | `web/src/paging.ts` | 5/5 (100%) | 4/4 (100%) | 3/3 (100%) | 5/5 (100%) |
 | `web/src/router.ts` | 21/21 (100%) | 21/21 (100%) | 5/5 (100%) | 19/19 (100%) |
 | `web/src/views/common.ts` | 5/5 (100%) | 2/2 (100%) | 3/3 (100%) | 4/4 (100%) |
-| `web/src/views/create.ts` | 55/55 (100%) | 14/14 (100%) | 10/10 (100%) | 51/51 (100%) |
+| `web/src/views/create.ts` | 64/64 (100%) | 22/22 (100%) | 12/12 (100%) | 57/57 (100%) |
 | `web/src/views/list.ts` | 19/19 (100%) | 10/10 (100%) | 7/7 (100%) | 19/19 (100%) |
 | `web/src/views/stats.ts` | 14/14 (100%) | 7/8 (87.5%) | 6/6 (100%) | 13/13 (100%) |
-| **Total (summed counters)** | 223/224 (99.55%) | 123/125 (98.4%) | 58/59 (98.3%) | 202/202 (100%) |
+| **Total (summed counters)** | 233/234 (99.57%) | 131/133 (98.5%) | 60/61 (98.36%) | 209/209 (100%) |
 
 The total covers the 11 files above; `web/src/main.ts` and the non-TS files listed under "Excluded" are not in it.
 
-Before this helper's first pass (same config, original 43 tests): statements 211/224 (94.19%), branches 110/125 (88%), functions 55/59 (93.22%), lines 198/202 (98.01%).
+Compared with the previous pass (revision 1846d6c, 223/224, 123/125, 58/59, 202/202): the added counters are the CR-1 helper `setDescribedBy` in `create.ts` (+9 statements, +8 branches, +2 functions, +6 lines, all covered) and the `main.focus()` call in `app.ts` (+1 statement, +1 line, covered).
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
@@ -122,10 +124,10 @@ Before this helper's first pass (same config, original 43 tests): statements 211
 
 ## Unable to test
 
-- AC4 (browser check against a running API with the baseline): not run by this helper; the parent's browser check (`reviews/tbb-web/browser/`) is the evidence. This includes the `style.css` bar row height change, which is visual only.
-- AC2 end-to-end (nginx image running `40-config-js.sh` from `/docker-entrypoint.d/` and serving `/config.js`): the script is tested directly with `sh`; no container was built or started here.
-- `.taskcheck` cannot pass in this checkout until the untracked `.apiwt/` directory is removed (parent action, not a code defect).
+- AC4 (browser check against a running API): not run by this helper; the parent's browser check (`reviews/tbb-web/browser/`) is the evidence. Real screen-reader announcement of `aria-describedby` (CR-1) and visible focus on navigation (CR-2) in a real browser were not checked here; happy-dom verifies the attributes and `document.activeElement` only.
+- AC2 end-to-end (nginx image running `40-config-js.sh` and serving `/config.js`): the script is tested directly with `sh`; no container was built or started here.
+- `.taskcheck`: not run in this pass; it cannot pass in this checkout until the untracked `.apiwt/` directory is removed (parent action, not a code defect).
 
 ## Summary
 
-Tests and task-scoped coverage are sufficient; no production defects found. TW-1 is fixed and pinned by 2 additional tests; the web suite (77/77) and the full workspace suite pass. `.taskcheck` fails only on lint of the untracked `.apiwt/` directory, which the parent must remove before `done`.
+Tests and task-scoped coverage are sufficient; no production defects found. The CR-1/CR-2 tests in `3eaf31a` cover the fixes; 1 test was added to pin that an explicit `render()` and navigation after `unmount` do not move focus. Web suite 80/80, API suite 33/33, typecheck and `npx eslint web` pass.

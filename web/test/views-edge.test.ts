@@ -366,6 +366,28 @@ describe("app shell routing", () => {
     }
   });
 
+  it("does not move focus on an explicit render or on navigation after unmount", async () => {
+    const before = document.createElement("button");
+    document.body.append(before);
+    const root = document.createElement("div");
+    document.body.append(root);
+    try {
+      const app = mount(root, { API_BASE_URL: BASE });
+      apps.push(app);
+      before.focus();
+      void app.render();
+      expect(document.activeElement).toBe(before);
+
+      app.unmount();
+      await go("#/new");
+      expect(document.activeElement).toBe(before);
+      expect(root.querySelector("main h1")?.textContent).not.toBe("New short link");
+    } finally {
+      root.remove();
+      before.remove();
+    }
+  });
+
   it("keeps the newest page when an older answer arrives last", async () => {
     await go("#/?page=2");
     const { root } = start({ API_BASE_URL: BASE });
