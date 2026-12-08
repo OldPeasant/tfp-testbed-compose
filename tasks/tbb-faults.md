@@ -20,9 +20,10 @@ have something to find.
 - [x] `shortlinks_faults_active`, `shortlinks_faults_injected_total`, the span attribute
       `testbed.fault` and the log field `fault` as specified.
   - verified (2026-12-08 10:10+0100 by dell26/agent-2): same vitest run -> faults.test.ts asserts shortlinks_faults_active{fault=error_rate|latency_ms|latency_jitter_ms|slow_query_ms} values, shortlinks_faults_injected_total{fault=error|latency|slow_query} counts, server span attribute testbed.fault and request log field fault (absent when no fault)
-- [ ] Tests per switch (section 7): error rate 1 -> 500 + counter; latency; slow query visible in
+- [x] Tests per switch (section 7): error rate 1 -> 500 + counter; latency; slow query visible in
       `shortlinks_db_query_duration_seconds{query="resolve"}`; `FAULT_ROUTES=resolve` leaves the API
       alone; health/metrics never affected.
+  - verified (2026-12-08 10:10+0100 by dell26/agent-2): same vitest run (real Postgres 17 container) -> passing: error rate 1 -> 500 + counter; latency >=145ms for 150; slow query 300ms -> shortlinks_db_query_duration_seconds{query=resolve} bucket le=0.5 not le=0.25; FAULT_ROUTES=resolve leaves API alone; /healthz /readyz /version /metrics unaffected
 - [ ] `sh .taskcheck` passes.
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Injected error body is {"error":"injected_fault","message":"injected fault"}: section 5 shows only error, but section 2 says every error has a message
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): When several faults hit one request, the span attribute testbed.fault and log field fault are a comma-joined string in injection order (e.g. latency,error); the spec names one value only
