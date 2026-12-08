@@ -249,6 +249,38 @@ describe("shortlinks CLI process", () => {
     });
   });
 
+  // tbb-signals: an invalid LOG_LEVEL refuses startup (exit 1, the message names the setting) and
+  // the error line on stdout is still JSON with the contract's fields (fatalLogger falls back to info).
+  it("serve with an invalid LOG_LEVEL exits 1 with a JSON error line naming LOG_LEVEL", async () => {
+    const result = await runCli(["serve"], { env: { PORT: String(await freePort()), LOG_LEVEL: "verbose" } });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("LOG_LEVEL");
+    const lines = result.stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+      level: "error",
+      msg: "startup failed",
+      service: "shortlinks",
+      ts: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) as unknown,
+      error: { type: "ConfigError", message: expect.stringContaining("LOG_LEVEL") as unknown },
+    });
+  });
+
+  // tbb-signals: "Never log DATABASE_URL or other secrets", also when the database is unreachable
+  // or the URL is malformed and the command fails.
+  it.each([
+    ["unreachable", "postgres://fake-user:tw-leak-secret@127.0.0.1:1/nowhere"],
+    ["malformed port", "postgres://fake-user:tw-leak-secret@127.0.0.1:notaport/nowhere"],
+  ])("migrate with an %s DATABASE_URL fails without logging its password", async (_kind, url) => {
+    const result = await runCli(["migrate"], { env: { DATABASE_URL: url } });
+    expect(result.code).toBe(1);
+    expect(result.stdout).not.toContain("tw-leak-secret");
+    expect(result.stderr).not.toContain("tw-leak-secret");
+    for (const line of result.stdout.trim().split("\n")) {
+      expect(JSON.parse(line)).toMatchObject({ level: "error", service: "shortlinks" });
+    }
+  });
+
   it("an unknown command exits 2 with usage", async () => {
     const result = await runCli(["bogus"]);
     expect(result.code).toBe(2);
