@@ -29,3 +29,4 @@ disposable Postgres.
 ## Notes
 - Project `SPEC.md` "Stack" and "Layout".
 - ASSUMPTION (2026-12-08 08:54+0100 by dell26/agent-1): Test Postgres is started with the plain docker CLI (no testcontainers dependency) in Vitest globalSetup; each test gets an empty DB via createTestDatabase() (CREATE DATABASE ... TEMPLATE template0). TEST_DATABASE_URL skips the container (CI service), CONTAINER_CLI=podman for Podman.
+- ASSUMPTION (2026-12-08 08:54+0100 by dell26/agent-1): web image uses nginxinc/nginx-unprivileged (listens on 8080, non-root); /config.js injection of API_BASE_URL is left to tbb-web (its acceptance criterion), compose maps the port (tbb-deploy).
