@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Span } from "@opentelemetry/api";
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context, type Span } from "@opentelemetry/api";
 import type pg from "pg";
 import { loadConfig, type Config } from "./config.js";
 import { createPool, setQueryObserver, type QueryObserver } from "./db.js";
@@ -117,7 +117,14 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // default), so over HTTP no parameter reaches this limit.
     routerOptions: { maxParamLength: 16384 },
     // Errors Fastify answers before routing (e.g. FST_ERR_BAD_URL) use the contract error format too.
+    // They run no hooks, so the signals are started and finished here (route `unmatched`).
     frameworkErrors: (err, request, reply) => {
+      if (!signals.has(request)) {
+        const started = performance.now();
+        startSignals(request, "unmatched");
+        reply.raw.once("finish", () => finishSignals(request, reply.statusCode, performance.now() - started));
+        reply.raw.once("close", () => signals.get(request)?.span.end());
+      }
       applyCors(request, reply);
       if (err.code === "FST_ERR_MAX_PARAM_LENGTH") {
         // Defensive fallback, reachable only without Node's parser limit (app.inject, or a raised
@@ -133,8 +140,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   // Signals (testbed-spec section 6): a server span per request, the request log line and the HTTP
   // metrics. Registered before every route and hook, so they cover 404, 405 and preflight answers too.
   const signals = new WeakMap<FastifyRequest, RequestSignals>();
-  app.addHook("onRequest", (request, _reply, done) => {
-    const route = routeTemplate(request.routeOptions.url);
+  /** Starts the request's server span: named by method and route template, or by method if unmatched. */
+  function startSignals(request: FastifyRequest, route: string): { span: Span; parent: Context } {
     const matched = route !== "unmatched";
     const parent = propagation.extract(ROOT_CONTEXT, request.headers);
     const span = tracer().startSpan(
@@ -151,6 +158,32 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       parent,
     );
     signals.set(request, { span, route });
+    return { span, parent };
+  }
+  /** Ends the server span and records the HTTP metrics and the request log line, once per request. */
+  function finishSignals(request: FastifyRequest, status: number, durationMs: number): void {
+    const state = signals.get(request);
+    if (state === undefined) return;
+    signals.delete(request);
+    state.span.setAttribute("http.response.status_code", status);
+    if (status >= 500) state.span.setStatus({ code: SpanStatusCode.ERROR });
+    state.span.end();
+    if (UNOBSERVED_ROUTES.has(state.route)) return;
+    metrics.observeRequest(request.method, state.route, status, durationMs / 1000);
+    logger[status >= 500 ? "error" : "info"](
+      {
+        ...traceFields(state.span),
+        method: request.method,
+        route: state.route,
+        path: pathOf(request),
+        status,
+        duration_ms: Math.round(durationMs * 1000) / 1000,
+      },
+      "request",
+    );
+  }
+  app.addHook("onRequest", (request, _reply, done) => {
+    const { span, parent } = startSignals(request, routeTemplate(request.routeOptions.url));
     context.with(trace.setSpan(parent, span), done);
   });
   // Handlers run inside the request's span context (body parsing may have left it), so database and
@@ -164,26 +197,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     };
   });
   app.addHook("onResponse", async (request, reply) => {
-    const state = signals.get(request);
-    if (state === undefined) return;
-    const status = reply.statusCode;
-    state.span.setAttribute("http.response.status_code", status);
-    if (status >= 500) state.span.setStatus({ code: SpanStatusCode.ERROR });
-    state.span.end();
-    if (UNOBSERVED_ROUTES.has(state.route)) return;
-    const durationMs = reply.elapsedTime;
-    metrics.observeRequest(request.method, state.route, status, durationMs / 1000);
-    logger[status >= 500 ? "error" : "info"](
-      {
-        ...traceFields(state.span),
-        method: request.method,
-        route: state.route,
-        path: pathOf(request),
-        status,
-        duration_ms: Math.round(durationMs * 1000) / 1000,
-      },
-      "request",
-    );
+    finishSignals(request, reply.statusCode, reply.elapsedTime);
   });
   app.addHook("onRequestAbort", (request, done) => {
     signals.get(request)?.span.end();

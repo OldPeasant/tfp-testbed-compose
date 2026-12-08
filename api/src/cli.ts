@@ -141,13 +141,24 @@ export async function main(
   }
 }
 
-/** A logger for a fatal error; falls back to defaults when the settings themselves are invalid. */
-function fatalLogger(): Logger {
-  try {
-    return createLogger(loadConfig(process.env));
-  } catch {
-    return createLogger(loadConfig({ ...process.env, LOG_LEVEL: "info" }));
-  }
+/**
+ * A logger for a fatal error. Built without loadConfig, so an invalid setting of any kind (the error
+ * being reported) still yields the JSON line; error lines pass at every LOG_LEVEL anyway.
+ */
+function fatalLogger(env: NodeJS.ProcessEnv = process.env): Logger {
+  const nonEmpty = (v: string | undefined): string | undefined => (v === undefined || v === "" ? undefined : v);
+  return createLogger({
+    logLevel: "info",
+    version: nonEmpty(env.APP_VERSION) ?? "unknown",
+    appEnv: nonEmpty(env.APP_ENV) ?? "unknown",
+    project: nonEmpty(env.TESTBED_PROJECT) ?? "b",
+  });
+}
+
+/** An uncaught exception or unhandled rejection: one JSON error line (testbed-spec section 6), exit 1. */
+function onUnhandled(err: unknown): void {
+  fatalLogger().error(errorFields(err), "unhandled error");
+  process.exit(1);
 }
 
 function isEntrypoint(): boolean {
@@ -161,6 +172,9 @@ function isEntrypoint(): boolean {
 }
 
 if (isEntrypoint()) {
+  // Installed only when run as the CLI, never in a process that imports this module (tests).
+  process.on("uncaughtException", onUnhandled);
+  process.on("unhandledRejection", onUnhandled);
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (err: unknown) => {

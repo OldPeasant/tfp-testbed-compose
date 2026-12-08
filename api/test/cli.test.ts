@@ -49,10 +49,17 @@ interface CliRun {
 /** Runs the CLI source as a separate process (`node --import tsx <script> ...args`). */
 function runCli(
   args: string[],
-  options: { env?: NodeJS.ProcessEnv; script?: string; onStart?: (kill: () => void) => void } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    script?: string;
+    /** Extra node options before the script (e.g. another `--import`). */
+    nodeArgs?: string[];
+    onStart?: (kill: (signal?: NodeJS.Signals) => void) => void;
+  } = {},
 ): Promise<CliRun> {
   return new Promise((resolveRun, reject) => {
-    const child = spawn(process.execPath, ["--import", "tsx", options.script ?? CLI_SOURCE, ...args], {
+    const nodeArgs = ["--import", "tsx", ...(options.nodeArgs ?? []), options.script ?? CLI_SOURCE, ...args];
+    const child = spawn(process.execPath, nodeArgs, {
       cwd: API_DIR,
       env: { ...process.env, ...options.env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -68,7 +75,7 @@ function runCli(
       clearTimeout(guard);
       resolveRun({ code, signal, stdout, stderr });
     });
-    options.onStart?.(() => child.kill("SIGTERM"));
+    options.onStart?.((signal = "SIGTERM") => child.kill(signal));
   });
 }
 
@@ -263,6 +270,62 @@ describe("shortlinks CLI process", () => {
       service: "shortlinks",
       ts: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) as unknown,
       error: { type: "ConfigError", message: expect.stringContaining("LOG_LEVEL") as unknown },
+    });
+  });
+
+  // CR-2: the fatal-error logger does not re-validate the settings, so the JSON line is written
+  // whatever setting is invalid, with the identity fields still taken from the environment.
+  it("a startup failure with several invalid settings still writes the JSON error line", async () => {
+    const result = await runCli(["serve"], {
+      env: { PORT: "99999", LOG_LEVEL: "verbose", APP_ENV: "dev", APP_VERSION: "v-fatal" },
+    });
+    expect(result.code).toBe(1);
+    const lines = result.stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+      level: "error",
+      msg: "startup failed",
+      service: "shortlinks",
+      env: "dev",
+      version: "v-fatal",
+      project: "b",
+      error: { type: "Error", message: "invalid PORT: 99999" },
+    });
+  });
+
+  // CR-3: an uncaught exception or unhandled rejection while serving is logged as one JSON error line
+  // (testbed-spec section 6) and the process exits 1. A preloaded module raises it on SIGUSR2.
+  it.each([
+    ["uncaught exception", "throw new Error('tw-crash')"],
+    ["unhandled rejection", "void Promise.reject(new Error('tw-crash'))"],
+  ])("serve logs an %s as a JSON error line and exits 1", async (_kind, raise) => {
+    const port = await freePort();
+    const preload = `data:text/javascript,process.on("SIGUSR2", () => setImmediate(() => { ${raise}; }));`;
+    let kill: (signal?: NodeJS.Signals) => void = () => undefined;
+    const done = runCli(["serve"], {
+      env: { PORT: String(port), APP_ENV: "dev" },
+      nodeArgs: ["--import", preload],
+      onStart: (k) => (kill = k),
+    });
+    try {
+      await getWhenUp(`http://127.0.0.1:${port}/healthz`);
+      kill("SIGUSR2");
+    } catch (err) {
+      kill();
+      throw err;
+    }
+    const result = await done;
+    expect(result.code).toBe(1);
+    const records = result.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(records.at(-1)).toMatchObject({
+      level: "error",
+      msg: "unhandled error",
+      service: "shortlinks",
+      env: "dev",
+      error: { type: "Error", message: "tw-crash", stack: expect.stringContaining("tw-crash") as unknown },
     });
   });
 

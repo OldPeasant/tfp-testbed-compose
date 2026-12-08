@@ -144,6 +144,25 @@ describe("requests other than plain GET/POST", () => {
       await app.close();
     }
   });
+
+  // CR-1 fix: a framework error gets a server span named by the method only, route `unmatched`, a
+  // client error status (no span error), and exactly one request line and counter sample.
+  it("a framework error (bad URL) gets one unmatched server span, request line and counter sample", async () => {
+    const labels = { method: "get", route: "unmatched", status: "400" };
+    const before = await counter(labels);
+    const res = await t.app.inject({ method: "GET", url: "/r/%zz" });
+    expect(res.statusCode).toBe(400);
+    await vi.waitFor(() => expect(requestLines()).toHaveLength(1));
+    expect(requestLines()[0]).toMatchObject({ method: "GET", route: "unmatched", path: "/r/%zz", status: 400 });
+    expect((await counter(labels)) - before).toBe(1);
+    const spans = serverSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.name).toBe("GET");
+    expect(spans[0]?.attributes["http.route"]).toBeUndefined();
+    expect(spans[0]?.attributes["http.response.status_code"]).toBe(400);
+    expect(spans[0]?.status.code).toBe(SpanStatusCode.UNSET);
+    expect(requestLines()[0]?.trace_id).toBe(spans[0]?.spanContext().traceId);
+  });
 });
 
 describe("trace context", () => {
