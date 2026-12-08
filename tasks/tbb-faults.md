@@ -24,7 +24,8 @@ have something to find.
       `shortlinks_db_query_duration_seconds{query="resolve"}`; `FAULT_ROUTES=resolve` leaves the API
       alone; health/metrics never affected.
   - verified (2026-12-08 10:10+0100 by dell26/agent-2): same vitest run (real Postgres 17 container) -> passing: error rate 1 -> 500 + counter; latency >=145ms for 150; slow query 300ms -> shortlinks_db_query_duration_seconds{query=resolve} bucket le=0.5 not le=0.25; FAULT_ROUTES=resolve leaves API alone; /healthz /readyz /version /metrics unaffected
-- [ ] `sh .taskcheck` passes.
+- [x] `sh .taskcheck` passes.
+  - verified (2026-12-08 10:10+0100 by dell26/agent-2): sh .taskcheck -> check: ok (lint, typecheck, api 518 tests, web 80 tests, ~12s)
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Injected error body is {"error":"injected_fault","message":"injected fault"}: section 5 shows only error, but section 2 says every error has a message
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): When several faults hit one request, the span attribute testbed.fault and log field fault are a comma-joined string in injection order (e.g. latency,error); the spec names one value only
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Faults apply only to the routes' own methods on /api/* and /r/{slug} (GET/POST/HEAD); 404 unknown paths, 405 answers and CORS preflights are never faulted
