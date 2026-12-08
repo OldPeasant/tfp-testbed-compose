@@ -22,3 +22,4 @@ have something to find.
       `shortlinks_db_query_duration_seconds{query="resolve"}`; `FAULT_ROUTES=resolve` leaves the API
       alone; health/metrics never affected.
 - [ ] `sh .taskcheck` passes.
+- ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Injected error body is {"error":"injected_fault","message":"injected fault"}: section 5 shows only error, but section 2 says every error has a message
