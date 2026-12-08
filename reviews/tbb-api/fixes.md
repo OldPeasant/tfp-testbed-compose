@@ -324,6 +324,71 @@ Remaining unresolved findings:
 The production code changed after the third review. Per AGENTS.md, the test-writer and code-reviewer
 must run again on the final code.
 
+## Round 3 final status
+
+All validated findings fixed and validation passed.
+
+# Round 4
+
+Date: 2026-12-08
+
+Task: tbb-api
+
+Scope: current task. Finding CR-8 (`reviews/tbb-api/review.md`, fourth review), the same issue as
+TW-5 (`reviews/tbb-api/tests.md`, fourth test pass). The parent worker approved the fix. CR-9 (an
+assumption-record update) is for the parent worker and needs no code change.
+
+## Fixed findings (round 4)
+
+### CR-8 / TW-5 — Top-level `maxParamLength` is deprecated in Fastify 5 and warns on every app start
+
+Files changed:
+- `api/src/app.ts`
+
+Problem:
+Fastify 5.12.8 treats a top-level `maxParamLength` as a deprecated router key. Every `buildApp()`
+call emitted `[FSTDEP022] FastifyWarning ... Please use "options.routerOptions"`, so the test output
+and production stderr were noisy. Fastify 6 will drop the option, which would silently bring back the
+default of 100 and undo the CR-7 fix. I confirmed the warning in the fourth test-pass output and found
+the option at `api/src/app.ts:96`.
+
+Fix:
+This is the approved fix. The option is now `routerOptions: { maxParamLength: 16384 }` (typed through
+`FastifyRouterOptions` in `fastify.d.ts`). The explanatory comment is unchanged. Behavior is the same.
+
+Validation:
+- `npm test -w api 2>&1 | grep -E "FSTDEP|FastifyWarning"` — no matches (warning gone); 7 files,
+  290/290 passed
+- The long-slug tests still pass: CR-7/TW-4 (405 for a wrong method with a 101-character slug, 204
+  preflight), TW-3 (404 for 101 characters), and the boundary test "a slug of exactly maxParamLength
+  (16384) is routed; 16385 uses the fallback". The boundary test shows the option still takes effect
+  through `routerOptions`.
+
+## Not fixed (round 4)
+
+None. CR-9 is outside the fixer's role (TFP assumption records belong to the parent worker).
+
+## Validation summary (round 4)
+
+Focused tests:
+- `npm test -w api` — Pass, 7 files 290/290, no FSTDEP022 output
+
+Full test suite:
+- `sh .taskcheck` — api 7 files 290/290, web 5 files 80/80
+
+Lint/type-check/build:
+- `npx eslint api` — Pass
+- `npm run typecheck -w api` — Pass
+
+`.taskcheck`:
+- `sh .taskcheck` — Pass ("check: ok", no FSTDEP022 output)
+
+Remaining unresolved findings:
+0 (CR-9 is left to the parent worker)
+
+The production code changed after the fourth review. Per AGENTS.md, the test-writer and code-reviewer
+must run again on the final code.
+
 ## Final status
 
 All validated findings fixed and validation passed.

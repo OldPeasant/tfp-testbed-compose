@@ -93,7 +93,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // that it gets the normal 404 (unknown slug), 405 (wrong method) or 204 (preflight) and the app's
     // hooks. Node's HTTP parser rejects a request line over its max header size (16384 bytes by
     // default), so over HTTP no parameter reaches this limit.
-    maxParamLength: 16384,
+    routerOptions: { maxParamLength: 16384 },
     // Errors Fastify answers before routing (e.g. FST_ERR_BAD_URL) use the contract error format too.
     frameworkErrors: (err, request, reply) => {
       applyCors(request, reply);
