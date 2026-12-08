@@ -23,3 +23,4 @@ have something to find.
       alone; health/metrics never affected.
 - [ ] `sh .taskcheck` passes.
 - ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): Injected error body is {"error":"injected_fault","message":"injected fault"}: section 5 shows only error, but section 2 says every error has a message
+- ASSUMPTION (2026-12-08 10:02+0100 by dell26/agent-2): When several faults hit one request, the span attribute testbed.fault and log field fault are a comma-joined string in injection order (e.g. latency,error); the spec names one value only
