@@ -23,3 +23,4 @@ both test bed projects.
       log line.
 - [ ] `GET /version` returns `APP_VERSION`, `APP_COMMIT`, `APP_ENV`, `TESTBED_PROJECT`.
 - [ ] `sh .taskcheck` passes.
+- ASSUMPTION (2026-12-08 09:42+0100 by dell26/agent-2): Spans are created by the app (Fastify hooks, timedQuery, link.resolve) with @opentelemetry/sdk-trace 3.x + OTLP/HTTP exporter, not by the auto-instrumentation packages (http/fastify/pg) SPEC.md lists: those need ESM loader hooks and would produce other span names; manual spans give exactly the names/attributes of section 6
