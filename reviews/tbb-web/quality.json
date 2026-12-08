@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "task": "tbb-web",
+  "reviewed_revision": "725fd6799b2ebdf7a2359656193d58dd82804914",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-web/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-web/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tbb-web/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "fixed",
+     "note": "a 200 answer of the wrong shape left list/stats on Loading; now .then(onSuccess).catch(onError) shows the generic error"},
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "field error ids added to aria-describedby while shown"},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "main receives focus on hash navigation, not on first render"}
+  ],
+  "validation": [
+    {"command": "sh .taskcheck", "result": "pass"},
+    {"command": "npm run coverage -w web", "result": "pass"},
+    {"command": "docker build -f web/Dockerfile . && docker run -e API_BASE_URL=... (GET /config.js)", "result": "pass"},
+    {"command": "Chromium (mcr.microsoft.com/playwright:v1.65.2-noble) reviews/tbb-web/browser/check.mjs against web image + API from wip/tbb-api + seeded Postgres 17", "result": "pass"}
+  ]
+}
