@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "task": "tbb-signals",
+  "reviewed_revision": "dda363b658785b9b36489d60b6288bbc246b9df9",
+  "helpers": {
+    "test-writer": {"status": "completed", "report": "reviews/tbb-signals/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/tbb-signals/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tbb-signals/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "fixed", "note": "requests answered in frameworkErrors got no span/metrics/request log; shared start/finish helpers (b355e27)"},
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "fixed", "note": "same as CR-1"},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "fatal logger no longer goes through loadConfig (b355e27)"},
+    {"id": "CR-3", "source": "code-reviewer", "severity": "P3", "disposition": "fixed", "note": "uncaughtException/unhandledRejection logged as JSON error line, exit 1 (b355e27)"}
+  ],
+  "validation": [
+    {"command": "npm test -w api", "result": "pass"},
+    {"command": "npm run typecheck", "result": "pass"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}

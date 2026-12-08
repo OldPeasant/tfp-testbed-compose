@@ -4,10 +4,10 @@ Date: 2026-12-08
 
 Task: tbb-signals - Traces, metrics and JSON logs as specified
 
-Scope: round 2. All committed task changes, `git diff d04a1c6818b636ab37afaae19d455eeab65dd206..HEAD -- api package-lock.json`
-(HEAD b355e27645d221f10943ae1018b77d26f8d018dc). The focus is the fix commit b355e27. Round 1
-reviewed the first three implementation commits, with the same content before a rebase onto
-d04a1c68.
+Scope: rounds 1-3. All committed task changes, `git diff d04a1c6818b636ab37afaae19d455eeab65dd206..HEAD -- api package-lock.json`
+(HEAD dda363b658785b9b36489d60b6288bbc246b9df9). Round 2 focused on the fix commit b355e27. Round 3
+covers the test-only commit dda363b (`git diff b355e27..dda363b`). Round 1 reviewed the first three
+implementation commits, with the same content before a rebase onto d04a1c68.
 
 Requirements:
 - `tasks/tbb-signals.md` acceptance criteria and recorded assumptions
@@ -18,12 +18,12 @@ Requirements:
 
 Git range:
 - Branch: main
-- HEAD: b355e27645d221f10943ae1018b77d26f8d018dc
+- HEAD: dda363b658785b9b36489d60b6288bbc246b9df9
 - Base/start: d04a1c6818b636ab37afaae19d455eeab65dd206
-- Commits reviewed: 5 (f24d71f, f290710, 234a7f1, 17ed765, b355e27)
+- Commits reviewed: 6 (f24d71f, f290710, 234a7f1, 17ed765, b355e27, dda363b)
 - Uncommitted changes: none when this review was taken (`git status --short` was empty)
 
-Summary: 0 P0, 0 P1, 0 P2, 0 P3 open (round 1 had 1 P2 and 2 P3, all resolved in b355e27)
+Summary: 0 P0, 0 P1, 0 P2, 0 P3 open (round 1 had 1 P2 and 2 P3, all resolved in b355e27; rounds 2 and 3 found nothing new)
 
 ## Round 1 findings and resolution
 
@@ -123,8 +123,76 @@ None.
 
 None.
 
+## Round 3
+
+Scope: `git diff b355e27645d221f10943ae1018b77d26f8d018dc..dda363b658785b9b36489d60b6288bbc246b9df9`
+(HEAD dda363b658785b9b36489d60b6288bbc246b9df9, 1 commit: dda363b "tbb-signals: round-2 tests and
+reports"). The commit adds tests from the test-writer and updates the reports.
+
+Commands run:
+- `git diff --stat b355e27..dda363b`: 4 files changed: `api/test/cli.test.ts` (+58),
+  `api/test/signals-edge.test.ts` (+108), `reviews/tbb-signals/review.md`, `reviews/tbb-signals/tests.md`.
+- `git diff b355e27..dda363b -- api/src api/package.json package-lock.json`: empty. No production code
+  or dependency changed, so the round-2 findings on the production code still hold.
+- Read the new tests in full, plus the helpers they use (`freePort`, `getWhenUp`, `runCli` with its
+  20 s SIGKILL guard, `requestLines`, `serverSpans`, `counter`, and the `beforeEach` that truncates
+  tables and resets the exporter and log sink). Checked them against `api/src/app.ts:115-225`
+  (`maxParamLength: 16384`, the `performance.now()` duration on the frameworkErrors path, and the
+  pool passed in by the caller, which `app.close()` does not end) and `api/src/cli.ts:144-185`.
+- `npx vitest run test/cli.test.ts test/signals-edge.test.ts` (in `api/`, with Docker Postgres):
+  2 files, 77 tests passed, 8.2 s.
+- `pgrep -af src/cli.ts` after the run: no CLI child processes were left behind.
+- The parent reports that `sh .taskcheck` passed at dda363b (409 api + 80 web tests). I did not run
+  it again.
+
+What I checked:
+- Correctness of the assertions: they match the production behaviour. The over-long parameter
+  (16385 > `maxParamLength` 16384) goes to the `FST_ERR_MAX_PARAM_LENGTH` 404 fallback. The
+  `LOG_LEVEL=error` case fails on `PORT=0x50` and still gets the `startup failed` line. The empty
+  identity values fall back to `unknown`/`unknown`/`b`, as `fatalLogger` does. A non-Error rejection
+  is logged as `error.type: "string"`.
+- Flakiness: `duration_ms > 0` on a real HTTP request uses `performance.now()`, rounded to
+  microseconds, so it cannot be 0. The 50 ms wait before asserting "exactly once" can only make the
+  test miss a duplicate; it cannot make it fail by mistake. The SIGUSR2 handler is installed by the
+  `--import` preload before the server listens, so the signal sent after `/healthz` answers cannot
+  arrive before the handler exists. Ordering assertions (`requestLines` paths, span names) follow
+  from sequential `await`ed injects.
+- Leaked servers and processes: the extra app in the over-HTTP test is closed in `finally`. Because
+  the pool is passed in, closing that app does not end the shared `t.pool`, and its `onClose` gives
+  the query observer back. The child processes exit by themselves (exit 1). If a test fails, `kill()`
+  in the `catch` and the 20 s SIGKILL guard stop the child; the guard is shorter than the 30 s
+  `testTimeout` in `api/vitest.config.ts`.
+- The import test: `vi.resetModules()` plus a dynamic `import("../src/cli.js")` evaluates the module
+  again in the vitest worker, where `process.argv[1]` is not `cli.ts`. It checks both the handler
+  name and the listener count, so it would catch a regression of the entrypoint guard. Later tests in
+  the file use the statically imported `main` and spawned processes, so the reset does not affect them.
+- Conventions: the tests reuse the existing helpers, use strict-TypeScript-friendly casts in the same
+  style as the file, and say which finding they cover. `sh .taskcheck` lint and typecheck passed per
+  the parent.
+
+Note, not a finding: during the run Vitest printed one `msg: "started"` JSON line on the console. It
+comes from an in-process `main(["serve"])` test that already existed and writes to the real stdout,
+not from the new tests. The tests still pass.
+
+### P0 Critical
+
+None.
+
+### P1 High
+
+None.
+
+### P2 Medium
+
+None.
+
+### P3 Low
+
+None.
+
 ## Review conclusion
 
 No material issues found. CR-1, CR-2 and CR-3 from round 1 are correctly and completely resolved in
-b355e27, and I found no regressions. `sh .taskcheck` passes at HEAD
-b355e27645d221f10943ae1018b77d26f8d018dc.
+b355e27, and I found no regressions. The round-3 commit dda363b changes only tests and reports. Its
+tests are correct, not flaky in any way I could find, and leave no servers or processes behind. The
+review covers the final code at HEAD dda363b658785b9b36489d60b6288bbc246b9df9.
