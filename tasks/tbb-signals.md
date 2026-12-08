@@ -24,7 +24,8 @@ both test bed projects.
       word, `msg`, ...), `trace_id`/`span_id` inside requests, no secrets; a test checks a request
       log line.
   - verified (2026-12-08 09:58+0100 by dell26/agent-2): signals.test.ts 'JSON logs' + cli.test.ts process tests -> pass: request line has exactly ts(ISO ms), level word, msg, service, version, env, project, trace_id/span_id (= server span), method, route, path, status, duration_ms; real serve process stdout is only JSON lines (started, request) and never contains DATABASE_URL password; error lines carry error.type/message/stack
-- [ ] `GET /version` returns `APP_VERSION`, `APP_COMMIT`, `APP_ENV`, `TESTBED_PROJECT`.
+- [x] `GET /version` returns `APP_VERSION`, `APP_COMMIT`, `APP_ENV`, `TESTBED_PROJECT`.
+  - verified (2026-12-08 09:58+0100 by dell26/agent-2): api.test.ts '/version reports the settings' -> pass: {version: APP_VERSION, commit: APP_COMMIT, env: APP_ENV, project: TESTBED_PROJECT}
 - [ ] `sh .taskcheck` passes.
 - ASSUMPTION (2026-12-08 09:42+0100 by dell26/agent-2): Spans are created by the app (Fastify hooks, timedQuery, link.resolve) with @opentelemetry/sdk-trace 3.x + OTLP/HTTP exporter, not by the auto-instrumentation packages (http/fastify/pg) SPEC.md lists: those need ESM loader hooks and would produce other span names; manual spans give exactly the names/attributes of section 6
 - ASSUMPTION (2026-12-08 09:43+0100 by dell26/agent-2): Metric label 'method' is lowercase (get, post), following section 6 'label values are lowercase'; span names keep the uppercase method (GET /r/{slug}) per OTel semconv
