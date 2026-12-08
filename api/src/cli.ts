@@ -6,6 +6,7 @@ import type { DestinationStream } from "pino";
 import { buildApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
 import { createPool } from "./db.js";
+import { faultSettings } from "./faults.js";
 import { createLogger, errorFields, type Logger } from "./log.js";
 import { migrate } from "./migrate.js";
 import { SeedRefused, seedIfEmpty, seedReset } from "./seed.js";
@@ -35,6 +36,7 @@ export function startupSettings(config: Config, port: number): Record<string, un
     LOG_LEVEL: config.logLevel,
     CORS_ORIGINS: config.corsOrigins.join(","),
     OTEL_EXPORTER_OTLP_ENDPOINT: config.otelEndpoint ?? "",
+    ...faultSettings(config.faults),
   };
 }
 

@@ -111,15 +111,24 @@ export async function listLinks(
   return { rows, total };
 }
 
+const RESOLVE_SQL = "UPDATE links SET hits = hits + 1, last_hit_at = now() WHERE slug = $1 RETURNING id, url";
+// The slow query fault (testbed-spec section 5): pg_sleep in the same statement, so the time is
+// database time. The uncorrelated subquery is a one-time filter, run once before the lookup, also
+// when the slug does not exist.
+const SLOW_RESOLVE_SQL = `UPDATE links SET hits = hits + 1, last_hit_at = now()
+  WHERE (SELECT true FROM pg_sleep($2 / 1000.0)) AND slug = $1 RETURNING id, url`;
+
 /**
  * Resolve: finds the link, increments `hits`, sets `last_hit_at` and records the hit, in one
  * transaction. Returns the target URL, or null for an unknown slug (nothing recorded).
+ * `slowQueryMs` > 0 adds that much `pg_sleep` to the lookup statement (fault injection).
  */
 export async function resolveAndRecordHit(
   pool: pg.Pool,
   slug: string,
   userAgent: string | undefined,
   referrer: string | undefined,
+  slowQueryMs = 0,
 ): Promise<string | null> {
   // Internal span around the lookup and the hit insert (testbed-spec section 6).
   return withSpan("link.resolve", async (span) => {
@@ -132,8 +141,8 @@ export async function resolveAndRecordHit(
         const found = await timedQuery<{ id: number; url: string }>(
           client,
           "resolve",
-          "UPDATE links SET hits = hits + 1, last_hit_at = now() WHERE slug = $1 RETURNING id, url",
-          [slug],
+          slowQueryMs > 0 ? SLOW_RESOLVE_SQL : RESOLVE_SQL,
+          slowQueryMs > 0 ? [slug, slowQueryMs] : [slug],
         );
         const link = found.rows[0];
         span.setAttribute("link.found", link !== undefined);

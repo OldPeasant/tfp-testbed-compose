@@ -3,8 +3,9 @@ import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, ty
 import type pg from "pg";
 import { loadConfig, type Config } from "./config.js";
 import { createPool, setQueryObserver, type QueryObserver } from "./db.js";
+import { errorFor, faultsApply, latencyFor } from "./faults.js";
 import { createLogger, errorFields, type Logger } from "./log.js";
-import { createMetrics, routeTemplate, UNOBSERVED_ROUTES, type Metrics } from "./metrics.js";
+import { createMetrics, routeTemplate, UNOBSERVED_ROUTES, type FaultKind, type Metrics } from "./metrics.js";
 import { recordError, traceFields, tracer } from "./telemetry.js";
 import {
   generateSlug,
@@ -30,10 +31,11 @@ export interface AppOptions {
   metrics?: Metrics;
 }
 
-/** Per-request signal state: the server span and the route template. */
+/** Per-request signal state: the server span, the route template and the faults injected. */
 interface RequestSignals {
   span: Span;
   route: string;
+  faults: FaultKind[];
 }
 
 /** An API error: `{"error": code, "message": message}` with the status (testbed-spec section 2). */
@@ -157,7 +159,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       },
       parent,
     );
-    signals.set(request, { span, route });
+    signals.set(request, { span, route, faults: [] });
     return { span, parent };
   }
   /** Ends the server span and records the HTTP metrics and the request log line, once per request. */
@@ -178,6 +180,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         path: pathOf(request),
         status,
         duration_ms: Math.round(durationMs * 1000) / 1000,
+        ...(state.faults.length > 0 ? { fault: state.faults.join(",") } : {}),
       },
       "request",
     );
@@ -186,6 +189,39 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     const { span, parent } = startSignals(request, routeTemplate(request.routeOptions.url));
     context.with(trace.setSpan(parent, span), done);
   });
+
+  // Fault injection (testbed-spec section 5): latency, then the injected error, before any body
+  // parsing or database work. Only on the routes' own methods (not 405, preflight or unknown paths),
+  // and never on /healthz, /readyz, /version, /metrics.
+  const faults = config.faults;
+  metrics.faultsActive.set({ fault: "error_rate" }, faults.errorRate);
+  metrics.faultsActive.set({ fault: "latency_ms" }, faults.latencyMs);
+  metrics.faultsActive.set({ fault: "latency_jitter_ms" }, faults.latencyJitterMs);
+  metrics.faultsActive.set({ fault: "slow_query_ms" }, faults.slowQueryMs);
+  /** Records an injected fault: counter, span attribute `testbed.fault` and the log field `fault`. */
+  function markFault(request: FastifyRequest, kind: FaultKind): void {
+    const state = signals.get(request);
+    metrics.faultsInjected.inc({ fault: kind });
+    if (state === undefined) return;
+    state.faults.push(kind);
+    state.span.setAttribute("testbed.fault", state.faults.join(","));
+  }
+  app.addHook("onRequest", async (request, reply) => {
+    const state = signals.get(request);
+    if (state === undefined || !faultsApply(faults, state.route)) return;
+    const methods = ROUTES[request.routeOptions.url ?? ""] ?? [];
+    if (!methods.includes(request.method) && !(request.method === "HEAD" && methods.includes("GET"))) return;
+    const delay = latencyFor(faults);
+    if (delay > 0) {
+      markFault(request, "latency");
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    if (errorFor(faults)) {
+      markFault(request, "error");
+      return sendError(reply, 500, "injected_fault", "injected fault");
+    }
+  });
+
   // Handlers run inside the request's span context (body parsing may have left it), so database and
   // `link.resolve` spans are its children and log lines carry its ids.
   app.addHook("onRoute", (route) => {
@@ -381,7 +417,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       const v = request.headers[name];
       return Array.isArray(v) ? v[0] : v;
     };
-    const url = await resolveAndRecordHit(db(), slug, header("user-agent"), header("referer"));
+    const slowQueryMs = config.faults.slowQueryMs;
+    if (slowQueryMs > 0) markFault(request, "slow_query");
+    const url = await resolveAndRecordHit(db(), slug, header("user-agent"), header("referer"), slowQueryMs);
     metrics.redirects.inc({ result: url === null ? "not_found" : "found" });
     if (url === null) throw new ApiError(404, "not_found", `no link ${slug}`);
     return reply.code(302).header("location", locationFor(url)).send();

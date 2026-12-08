@@ -273,6 +273,26 @@ describe("shortlinks CLI process", () => {
     });
   });
 
+  // tbb-faults: an invalid FAULT_* value refuses startup the same way (testbed-spec section 5).
+  it.each([
+    ["FAULT_ERROR_RATE", "1.5"],
+    ["FAULT_LATENCY_MS", "-1"],
+    ["FAULT_LATENCY_JITTER_MS", "ten"],
+    ["FAULT_SLOW_QUERY_MS", "2.5"],
+    ["FAULT_ROUTES", "api"],
+  ])("serve with %s=%s exits 1 with a JSON error line naming the setting", async (name, value) => {
+    const result = await runCli(["serve"], { env: { PORT: String(await freePort()), [name]: value } });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(name);
+    const lines = result.stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+      level: "error",
+      msg: "startup failed",
+      error: { type: "ConfigError", message: expect.stringContaining(name) as unknown },
+    });
+  });
+
   // CR-2: the fatal-error logger does not re-validate the settings, so the JSON line is written
   // whatever setting is invalid, with the identity fields still taken from the environment.
   it("a startup failure with several invalid settings still writes the JSON error line", async () => {

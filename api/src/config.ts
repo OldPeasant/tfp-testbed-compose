@@ -1,5 +1,5 @@
 // Settings read at startup from the environment (testbed-spec section 6).
-// Fault settings (section 5) are parsed by tbb-faults; signals settings by tbb-signals.
+// Includes the fault injection settings of section 5 (FAULT_*); faults.ts applies them.
 
 export interface Config {
   /** Unset in tests that don't need a database. */
@@ -15,6 +15,7 @@ export interface Config {
   logLevel: LogLevel;
   /** OTLP/HTTP endpoint; unset = no trace export. */
   otelEndpoint: string | undefined;
+  faults: FaultConfig;
 }
 
 export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
@@ -40,6 +41,63 @@ function parseLogLevel(value: string | undefined): LogLevel {
   return level as LogLevel;
 }
 
+export interface FaultConfig {
+  /** Fraction of requests answered with 500 injected_fault, 0-1. */
+  errorRate: number;
+  /** Every request waits this long (ms) before it is handled. */
+  latencyMs: number;
+  /** Plus a uniformly random 0..this (ms), per request. */
+  latencyJitterMs: number;
+  /** Added `pg_sleep` (ms) in the resolve lookup statement. */
+  slowQueryMs: number;
+  /** Which requests the faults apply to: all API and resolve requests, or only `GET /r/{slug}`. */
+  routes: "all" | "resolve";
+}
+
+/** Upper bound of the millisecond settings: about 24 days, the largest setTimeout delay. */
+const MAX_MS = 2_147_483_647;
+
+function parseRate(name: string, value: string | undefined): number {
+  if (value === undefined) return 0;
+  const rate = Number(value);
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(value) || !(rate >= 0 && rate <= 1)) {
+    throw new ConfigError(name, `invalid ${name}: ${value} (expected a number from 0 to 1)`);
+  }
+  return rate;
+}
+
+function parseMs(name: string, value: string | undefined): number {
+  if (value === undefined) return 0;
+  const ms = Number(value);
+  if (!/^\d+$/.test(value) || ms > MAX_MS) {
+    throw new ConfigError(name, `invalid ${name}: ${value} (expected an integer from 0 to ${MAX_MS})`);
+  }
+  return ms;
+}
+
+function parseRoutes(value: string | undefined): FaultConfig["routes"] {
+  if (value === undefined) return "all";
+  if (value !== "all" && value !== "resolve") {
+    throw new ConfigError("FAULT_ROUTES", `invalid FAULT_ROUTES: ${value} (expected all or resolve)`);
+  }
+  return value;
+}
+
+/** Reads the FAULT_* settings; an empty value means the default. Invalid values throw ConfigError. */
+export function loadFaults(env: NodeJS.ProcessEnv): FaultConfig {
+  const get = (name: string): string | undefined => {
+    const v = env[name]?.trim();
+    return v === undefined || v === "" ? undefined : v;
+  };
+  return {
+    errorRate: parseRate("FAULT_ERROR_RATE", get("FAULT_ERROR_RATE")),
+    latencyMs: parseMs("FAULT_LATENCY_MS", get("FAULT_LATENCY_MS")),
+    latencyJitterMs: parseMs("FAULT_LATENCY_JITTER_MS", get("FAULT_LATENCY_JITTER_MS")),
+    slowQueryMs: parseMs("FAULT_SLOW_QUERY_MS", get("FAULT_SLOW_QUERY_MS")),
+    routes: parseRoutes(get("FAULT_ROUTES")),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const nonEmpty = (v: string | undefined): string | undefined => (v === undefined || v === "" ? undefined : v);
   return {
@@ -55,5 +113,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     project: nonEmpty(env.TESTBED_PROJECT) ?? "b",
     logLevel: parseLogLevel(nonEmpty(env.LOG_LEVEL)),
     otelEndpoint: nonEmpty(env.OTEL_EXPORTER_OTLP_ENDPOINT),
+    faults: loadFaults(env),
   };
 }

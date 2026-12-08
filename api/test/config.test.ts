@@ -15,6 +15,7 @@ describe("loadConfig", () => {
       project: "b",
       logLevel: "info",
       otelEndpoint: undefined,
+      faults: { errorRate: 0, latencyMs: 0, latencyJitterMs: 0, slowQueryMs: 0, routes: "all" },
     });
   });
 
