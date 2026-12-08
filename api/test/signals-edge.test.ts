@@ -165,6 +165,114 @@ describe("requests other than plain GET/POST", () => {
   });
 });
 
+// Round 2 (CR-1/TW-1 fix): requests answered by Fastify's frameworkErrors handler run no hooks; the
+// app starts and finishes their signals itself. Each must be recorded exactly once, with a real
+// duration (reply.elapsedTime is 0 on this path), the incoming trace context and route `unmatched`.
+describe("framework-error requests (round 2)", () => {
+  it("over HTTP: exactly one span, request line, counter and histogram sample, with a real duration", async () => {
+    const logs = new LogSink();
+    const config = loadConfig(ENV);
+    const metrics = createMetrics(config);
+    const app = buildApp({ config, pool: t.pool, logger: createLogger(config, logs), metrics });
+    try {
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const address = app.server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const res = await fetch(`http://127.0.0.1:${port}/r/%zz?x=1`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "bad_request" });
+      await vi.waitFor(() => expect(requestLines(logs)).toHaveLength(1));
+      // Give a second (duplicate) recording a chance to show up before asserting "once".
+      await new Promise((r) => setTimeout(r, 50));
+      const lines = requestLines(logs);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ level: "info", method: "GET", route: "unmatched", path: "/r/%zz", status: 400 });
+      expect(lines[0]?.duration_ms).toBeGreaterThan(0);
+      const counts = (await metrics.httpRequests.get()).values;
+      expect(counts.map((v) => [v.labels.method, v.labels.route, v.labels.status, v.value])).toEqual([
+        ["get", "unmatched", "400", 1],
+      ]);
+      const histCount = (await metrics.httpDuration.get()).values.filter(
+        (v) => v.metricName === "http_server_request_duration_seconds_count",
+      );
+      expect(histCount.map((v) => [v.labels.route, v.value])).toEqual([["unmatched", 1]]);
+      const spans = serverSpans();
+      expect(spans).toHaveLength(1);
+      expect(spans[0]?.name).toBe("GET");
+      expect(spans[0]?.attributes["url.path"]).toBe("/r/%zz");
+      expect(spans[0]?.attributes["http.response.status_code"]).toBe(400);
+      expect(lines[0]?.trace_id).toBe(spans[0]?.spanContext().traceId);
+      expect(lines[0]?.span_id).toBe(spans[0]?.spanContext().spanId);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("several framework errors in a row: each recorded exactly once", async () => {
+    const labels = { method: "get", route: "unmatched", status: "400" };
+    const before = await counter(labels);
+    for (const url of ["/r/%zz", "/api/links/%E0%A4%A", "/%"]) {
+      const res = await t.app.inject({ method: "GET", url });
+      expect(res.statusCode).toBe(400);
+    }
+    await vi.waitFor(() => expect(requestLines()).toHaveLength(3));
+    expect(requestLines().map((l) => l.path)).toEqual(["/r/%zz", "/api/links/%E0%A4%A", "/%"]);
+    expect((await counter(labels)) - before).toBe(3);
+    expect(serverSpans()).toHaveLength(3);
+    expect(new Set(serverSpans().map((s) => s.spanContext().traceId)).size).toBe(3);
+  });
+
+  it("the server span of a framework error continues an incoming W3C trace", async () => {
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const parentId = "00f067aa0ba902b7";
+    await t.app.inject({ method: "GET", url: "/r/%zz", headers: { traceparent: `00-${traceId}-${parentId}-01` } });
+    await vi.waitFor(() => expect(serverSpans()).toHaveLength(1));
+    const [span] = serverSpans();
+    expect(span?.spanContext().traceId).toBe(traceId);
+    expect(span?.parentSpanContext?.spanId).toBe(parentId);
+    expect(requestLines()[0]?.trace_id).toBe(traceId);
+  });
+
+  it("HEAD with a bad URL is counted under the lowercase method", async () => {
+    const labels = { method: "head", route: "unmatched", status: "400" };
+    const before = await counter(labels);
+    const res = await t.app.inject({ method: "HEAD", url: "/r/%zz" });
+    expect(res.statusCode).toBe(400);
+    await vi.waitFor(() => expect(requestLines()).toHaveLength(1));
+    expect(requestLines()[0]).toMatchObject({ method: "HEAD", route: "unmatched", status: 400 });
+    expect((await counter(labels)) - before).toBe(1);
+    expect(serverSpans().map((s) => s.name)).toEqual(["HEAD"]);
+  });
+
+  it("an over-long path parameter (FST_ERR_MAX_PARAM_LENGTH fallback) is a 404 recorded once as unmatched", async () => {
+    const labels = { method: "get", route: "unmatched", status: "404" };
+    const before = await counter(labels);
+    const res = await t.app.inject({ method: "GET", url: `/r/${"a".repeat(16385)}` });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ error: "not_found" });
+    await vi.waitFor(() => expect(requestLines()).toHaveLength(1));
+    expect(requestLines()[0]).toMatchObject({ level: "info", route: "unmatched", status: 404 });
+    expect((await counter(labels)) - before).toBe(1);
+    const spans = serverSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.name).toBe("GET");
+    expect(spans[0]?.attributes["http.route"]).toBeUndefined();
+    expect(spans[0]?.status.code).not.toBe(SpanStatusCode.ERROR);
+  });
+
+  it("a normal request after a framework error still gets its own, matched signals", async () => {
+    await t.app.inject({ method: "GET", url: "/r/%zz" });
+    const ok = await t.app.inject({ method: "GET", url: "/r/abc" });
+    expect(ok.statusCode).toBe(302);
+    await vi.waitFor(() => expect(requestLines()).toHaveLength(2));
+    expect(requestLines().map((l) => [l.route, l.status])).toEqual([
+      ["unmatched", 400],
+      ["/r/{slug}", 302],
+    ]);
+    expect(serverSpans().map((s) => s.name)).toEqual(["GET", "GET /r/{slug}"]);
+  });
+});
+
 describe("trace context", () => {
   it("concurrent requests keep their own trace: database spans are children of their own server span", async () => {
     await t.pool.query("INSERT INTO links (slug, url) VALUES ('def', 'https://example.com/other')");

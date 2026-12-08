@@ -329,6 +329,64 @@ describe("shortlinks CLI process", () => {
     });
   });
 
+  // Round 2 (CR-2): the fatal logger falls back to the loadConfig defaults for empty identity settings
+  // and writes the error line whatever LOG_LEVEL says (even an invalid or `error` one).
+  it.each([
+    ["empty identity settings", { LOG_LEVEL: "loud", APP_ENV: "", APP_VERSION: "", TESTBED_PROJECT: "" }, "unknown", "unknown", "b"],
+    ["LOG_LEVEL=error", { LOG_LEVEL: "error", PORT: "0x50", APP_ENV: "qa", APP_VERSION: "v-err", TESTBED_PROJECT: "b" }, "qa", "v-err", "b"],
+  ])("the startup-failure line with %s uses env/version/project fallbacks", async (_case, env, appEnv, version, project) => {
+    const result = await runCli(["serve"], { env });
+    expect(result.code).toBe(1);
+    const lines = result.stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    const record = JSON.parse(lines[0] ?? "") as Record<string, unknown>;
+    expect(record).toMatchObject({ level: "error", msg: "startup failed", env: appEnv, version, project });
+    expect(record.error).toMatchObject({ type: expect.any(String) as unknown, message: expect.any(String) as unknown });
+  });
+
+  // Round 2 (CR-3): a rejection with a value that is not an Error is still one JSON error line.
+  it("serve logs an unhandled rejection of a non-Error value as a JSON error line and exits 1", async () => {
+    const port = await freePort();
+    const preload = `data:text/javascript,process.on("SIGUSR2", () => setImmediate(() => { void Promise.reject("tw-plain-reason"); }));`;
+    let kill: (signal?: NodeJS.Signals) => void = () => undefined;
+    const done = runCli(["serve"], {
+      env: { PORT: String(port), APP_ENV: "dev" },
+      nodeArgs: ["--import", preload],
+      onStart: (k) => (kill = k),
+    });
+    try {
+      await getWhenUp(`http://127.0.0.1:${port}/healthz`);
+      kill("SIGUSR2");
+    } catch (err) {
+      kill();
+      throw err;
+    }
+    const result = await done;
+    expect(result.code).toBe(1);
+    const last = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
+    expect(last).toMatchObject({
+      level: "error",
+      msg: "unhandled error",
+      env: "dev",
+      error: { type: "string", message: "tw-plain-reason" },
+    });
+  });
+
+  // Round 2 (CR-3): the process-wide handlers are installed only when cli.ts is the entry point, so
+  // importing it (as this test file does) leaves the host process's crash handling alone.
+  it("importing the CLI module installs no uncaughtException/unhandledRejection handler", async () => {
+    const before = {
+      uncaught: process.listeners("uncaughtException").length,
+      rejection: process.listeners("unhandledRejection").length,
+    };
+    vi.resetModules();
+    await import("../src/cli.js");
+    expect(process.listeners("uncaughtException").map((f) => f.name)).not.toContain("onUnhandled");
+    expect(process.listeners("unhandledRejection").map((f) => f.name)).not.toContain("onUnhandled");
+    expect(process.listeners("uncaughtException")).toHaveLength(before.uncaught);
+    expect(process.listeners("unhandledRejection")).toHaveLength(before.rejection);
+  });
+
   // tbb-signals: "Never log DATABASE_URL or other secrets", also when the database is unreachable
   // or the URL is malformed and the command fails.
   it.each([
